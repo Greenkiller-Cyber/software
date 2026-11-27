@@ -10,8 +10,13 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * t_daily_stat 使用组合主键 (member_id, stat_date)，没有自增 id，
+ * 因此<b>不继承</b> {@code BaseMapper}（继承会要求 @TableId，且 xxById 方法不可用）。
+ * 本表只有两个操作：原子累加与区间查询，全部用显式 SQL 表达更清楚。
+ */
 @Mapper
-public interface DailyStatMapper extends BaseMapper<DailyStatDO> {
+public interface DailyStatMapper {
 
     /**
      * 累加一组。用 ON DUPLICATE KEY UPDATE 做原子 upsert：

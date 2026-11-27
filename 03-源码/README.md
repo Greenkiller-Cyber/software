@@ -56,6 +56,12 @@ docker compose up -d
 mysql -u root -p -e "CREATE DATABASE fitmate DEFAULT CHARSET utf8mb4;"
 mysql -u root -p fitmate < backend/src/main/resources/db/V1__init.sql
 
+# 3.5 演示数据（可选，但答辩必做：否则统计页全是空图）
+mysql -u root -p fitmate < backend/src/main/resources/db/V2__seed.sql
+
+# 若中文被控制台代码页弄乱（报 Data too long / 乱码），改用 source + 显式字符集：
+#   mysql -u root -p fitmate --default-character-set=utf8mb4 -e "source <绝对路径>/V2__seed.sql"
+
 # 4. 启动后端
 cd backend
 mvn spring-boot:run
@@ -90,19 +96,35 @@ pnpm install && pnpm dev
 >      -d '{"exerciseId":1,"setIndex":1,"weightKg":100,"reps":8,"rpe":8,"clientToken":"demo-1"}'
 > ```
 
-### 4 已实现状态（2026-11-27）
+### 4 已实现状态（2026-11-27，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
-| 应用可启动 | ✅ | 无数据库时仍可启动（3.7s），健康检查返回 UP |
+| 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
 | 单元测试 | ✅ | 14 个用例通过（`mvn test`） |
-| 建表脚本 | ✅ | `V1__init.sql` 共 19 张表 |
-| 动作库接口 | ⚠️ 待数据库 | 代码完成，需 MySQL 起容器后联调 |
-| 打卡链路（会话/组次/幂等/Outbox） | ⚠️ 待数据库 | 代码与单测完成；需 MySQL 验证唯一约束与 upsert |
-| 统计（幂等消费/日聚合/容量曲线） | ⚠️ 待数据库 | 同上 |
-| 参数校验与错误码 | ✅ | 实测：非法次数/缺参/坏 JSON/超范围均返回 400 + 业务码 |
+| 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
+| 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
+| 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
+| 打卡链路 | ✅ | 记录 → `t_outbox` → 中继 → `t_daily_stat`，实测见下表 |
+| 幂等（写路径） | ✅ | 同 `clientToken` 重放：`duplicated=true`，`t_set_record` 仅 1 行 |
+| 幂等（消费路径） | ✅ | 同一 `eventId` 重复投递：`t_daily_stat` 不变，`consume_log` 仍 2 行 |
+| 权限与状态校验 | ✅ | 他人会话 403、已结束会话 409 |
+| 统计接口 | ✅ | 当日 `total=1400.00`、`totalSets=2`，与库中值一致 |
+| 参数校验 | ✅ | 非法次数/缺参/坏 JSON/超范围统一 400 + 业务码 |
 | 其余模块（account/plan/coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+
+**端到端实测记录（2026-11-27，本机 MySQL 8.0.45）**
+
+| 步骤 | 结果 |
+|------|------|
+| 记录 100kg × 8 | `duplicated=false`，容量 800 |
+| 同 token 重放 | `duplicated=true`，库中仍 1 行 |
+| 记录 60kg × 10 | 容量 600 |
+| 中继（约 1s 一次） | `t_outbox` 2 条 → `SENT` |
+| 日聚合 | `t_daily_stat`：tonnage 1400、sets 2 |
+| 查询曲线 | `total=1400.00`、`totalSets=2` |
+| 人工重放同一事件 | 聚合不变（幂等表拦截） |
 
 ### 5 异步模式（两种，语义一致）
 
@@ -113,11 +135,16 @@ pnpm install && pnpm dev
 
 两种模式**共用同一套 Outbox 与消费幂等**，切换只改配置，业务代码零改动（ADR-007）。
 
-### 5 测试账号
+### 5 测试账号（`V2__seed.sql` 提供，密码统一 `fitmate123`）
 
-| 角色 | 账号 | 密码 |
-|------|------|------|
-| （待第 10 周初始化种子数据后补充） | — | — |
+| 角色 | ID | 手机号 | 密码 | 说明 |
+|------|----|--------|------|------|
+| 会员 | 1 | 13800000001 | fitmate123 | 张伟，目标增肌，已授权教练 2 看明细 |
+| 教练 | 2 | 13800000002 | fitmate123 | 李强，资质已通过（ACTIVE） |
+| 管理员 | 3 | 13800000003 | fitmate123 | 审核与运营 |
+
+> 登录接口与 JWT 在第 9 周落地（ADR-005）。在此之前，接口用请求头 `X-User-Id: 1` 模拟身份，
+> **这不是安全方案**，仅用于本地联调。
 
 ## 构建备注
 

@@ -59,5 +59,6 @@ fitmate:
     # 两种模式共用同一套 Outbox + 幂等表，业务语义一致（见 ADR-007）
     enabled: ${MQ_ENABLED:false}
   outbox:
-    poll-ms: ${OUTBOX_POLL_MS:2000}
-    initial-delay-ms: ${OUTBOX_INITIAL_DELAY_MS:5000}
+    # 轮询间隔与首次延迟：演示时 1–2 秒内即可看到统计更新
+    poll-ms: ${OUTBOX_POLL_MS:1000}
+    initial-delay-ms: ${OUTBOX_INITIAL_DELAY_MS:2000}
