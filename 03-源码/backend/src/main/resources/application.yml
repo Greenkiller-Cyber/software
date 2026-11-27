@@ -54,6 +54,12 @@ management:
 # 业务配置
 # ---------------------------------------------------------------
 fitmate:
+  # 认证与加密（ADR-005）。部署时必须用环境变量覆盖，默认值仅用于本地开发。
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please-0123456789}
+    jwt-ttl-seconds: ${JWT_TTL_SECONDS:7200}
+    phone-salt: ${PHONE_SALT:fitmate-demo}
+    phone-key: ${PHONE_KEY:dev-only-phone-key-change-me}
   mq:
     # false = 进程内分发（单机演示，少一个故障点）；true = RabbitMQ
     # 两种模式共用同一套 Outbox + 幂等表，业务语义一致（见 ADR-007）

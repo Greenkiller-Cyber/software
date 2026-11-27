@@ -1,10 +1,10 @@
 package com.fitmate.stats.controller;
 
 import com.fitmate.common.Result;
+import com.fitmate.common.security.RequestContext;
 import com.fitmate.stats.application.StatsQueryService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 
 /**
- * 统计接口。当前只返回"自己的"数据；教练看学员数据需走授权校验（第 10 周接入）。
+ * 统计接口。当前只返回"自己的"数据；教练查看学员数据需要走授权校验（第 10 周，FR-19）。
  */
 @RestController
 @RequestMapping("/api/v1/stats")
@@ -32,9 +32,8 @@ public class StatsController {
      */
     @GetMapping("/tonnage")
     public Result<StatsQueryService.TonnageSeries> tonnage(
-            @RequestHeader("X-User-Id") Long userId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return Result.ok(statsQueryService.tonnage(userId, from, to));
+        return Result.ok(statsQueryService.tonnage(RequestContext.currentUserId(), from, to));
     }
 }

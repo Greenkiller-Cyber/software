@@ -10,8 +10,9 @@
 | 1 | 2026-11-23 | 搭建后端工程骨架与四层目录 | project-scaffold | 是（PowerShell 脚本被策略拦截） | 是（改写为 Python） |
 | 2 | 2026-11-23 | 新增首个业务模块 exercise | module-generator | 是（DO 与领域对象混在一起） | 是（补强制约束） |
 | 3 | 2026-11-23 | 用分层校验脚本检查真实代码 | module-generator | 是（脚本把框架 import 误判为同层依赖） | 是（修正判定逻辑） |
-| 4 | | | | | |
-| 5 | | | | | |
+| 4 | 2026-11-27 | 打卡链路（Outbox + 幂等消费） | module-generator + project-scaffold | 是（Mapper 扫描不到 / 脚本 GBK 崩溃） | 是（包结构 + 脚本编码） |
+| 5 | 2026-11-27 | 接本地 MySQL 做真实验证 | project-scaffold + module-generator | 是（中文 SQL 管道转码 / 异步断言早于收敛） | 是（seed 脚本 + 中继延迟） |
+| 6 | 2026-11-27 | 账号模块与 JWT 登录 | module-generator | 是（`@Transactional(readOnly=true)` 里写库） | 是（模板加约束说明） |
 
 ---
 
@@ -115,6 +116,23 @@
 
 ---
 
+## 2026-11-27　只读事务里写库：一个被 500 掩盖的语义错误
+
+- **场景**：账号模块落地 `AuthService.login`，成功后更新 `last_login_at`。
+- **现象**：登录接口返回 `{"code":50001,"message":"服务器内部错误"}`，日志里只有一行"未预期异常"，
+  真正的异常是 `java.sql.SQLException: Connection is read-only`。
+- **根因**：方法上标了 `@Transactional(readOnly = true)`（习惯性照抄查询方法），
+  而 Spring 在只读事务中会把连接设为 read-only，MySQL 直接拒绝 `UPDATE`。
+  注册接口能成功、登录却失败，因为注册本来就是写事务，掩盖了这个问题。
+- **我的修正**：登录改回读写事务，并在方法注释里写明"**不能标 readOnly，因为会写 last_login_at**"。
+- **为什么值得记**：`readOnly` 是性能优化，不是"安全声明"。把它当语法糖随手加，
+  一旦方法体后来越来越多地"顺手写一条"，就会在运行期炸开，而且被全局异常处理器吞成 500 ——
+  排查成本远高于当初省下的那点优化。判断标准是**方法是否产生持久化副作用**，不是"看起来像查询"。
+- **对 Skill 的改进**：`module-generator` 的 service 模板里，查询方法默认 `readOnly = true`，
+  但模板注释加了一句"若方法内出现任何写操作，必须去掉该属性"，并把 `last_login_at` 这类
+  "读操作附带的副作用"列为典型反例。
+
+---
 ## 写作提醒
 
 - 每一条都要有**"我的修正"**和**"为什么"**，这是评分关注点

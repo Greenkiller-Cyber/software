@@ -80,21 +80,32 @@ pnpm install && pnpm dev
 | 项 | 地址 | 预期 |
 |----|------|------|
 | 后端健康检查 | `http://localhost:8080/api/v1/health` | `{"code":0,"data":{"status":"UP",...}}` |
-| 动作列表 | `http://localhost:8080/api/v1/exercises` | 需数据库就绪，返回动作数组 |
-| 开始训练 | `POST /api/v1/sessions` | 需 `X-User-Id` 头；返回会话 ID 与 ONGOING |
+| 登录 | `POST /api/v1/auth/login` | 返回 `token`（见下方测试账号） |
+| 当前用户 | `GET /api/v1/auth/me` | 需 `Authorization: Bearer <token>` |
+| 动作列表 | `http://localhost:8080/api/v1/exercises` | 需令牌，返回动作数组 |
+| 开始训练 | `POST /api/v1/sessions` | 需令牌；返回会话 ID 与 ONGOING |
 | 记录一组 | `POST /api/v1/sessions/{id}/sets` | 需 `clientToken`；重复提交返回 `duplicated=true` |
 | 容量曲线 | `GET /api/v1/stats/tonnage?from=&to=` | 返回每日容量与总组数 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
-> 打卡接口需要请求头 `X-User-Id`（JWT 在第 9 周接入，见 ADR-005）。示例：
+> 除健康检查、登录、注册外，所有 `/api/**` 都需要 `Authorization: Bearer <token>`
+> （拦截器默认全保护 + 白名单放行，见 `WebMvcConfig`）。示例：
 >
 > ```bash
-> curl -X POST localhost:8080/api/v1/sessions -H "X-User-Id: 1"
-> curl -X POST localhost:8080/api/v1/sessions/1/sets -H "X-User-Id: 1" \
+> # 1) 登录取令牌（jq 可用时）
+> TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/login \
+>   -H "Content-Type: application/json" \
+>   -d '{"phone":"13800000001","password":"fitmate123"}' | jq -r .data.token)
+>
+> # 2) 带令牌调用
+> curl -X POST localhost:8080/api/v1/sessions -H "Authorization: Bearer $TOKEN"
+> curl -X POST localhost:8080/api/v1/sessions/1/sets -H "Authorization: Bearer $TOKEN" \
 >      -H "Content-Type: application/json" \
 >      -d '{"exerciseId":1,"setIndex":1,"weightKg":100,"reps":8,"rpe":8,"clientToken":"demo-1"}'
 > ```
+>
+> Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
 ### 4 已实现状态（2026-11-27，已在 MySQL 8.0.45 上实测）
 
@@ -102,7 +113,7 @@ pnpm install && pnpm dev
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | 14 个用例通过（`mvn test`） |
+| 单元测试 | ✅ | 27 个用例通过（`mvn test`） |
 | 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -112,7 +123,10 @@ pnpm install && pnpm dev
 | 权限与状态校验 | ✅ | 他人会话 403、已结束会话 409 |
 | 统计接口 | ✅ | 当日 `total=1400.00`、`totalSets=2`，与库中值一致 |
 | 参数校验 | ✅ | 非法次数/缺参/坏 JSON/超范围统一 400 + 业务码 |
-| 其余模块（account/plan/coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+| 登录与 JWT | ✅ | 正确密码返回令牌；错误密码/未注册/伪造令牌/无令牌均 401，禁用账号 403 |
+| 注册 | ✅ | 手机号以哈希+密文入库、自动创建默认档案、重复注册 409 |
+| 令牌隔离 | ✅ | 旧 `X-User-Id` 头已失效（401 缺少访问令牌），身份只认 JWT |
+| 其余模块（plan/coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
 
 **端到端实测记录（2026-11-27，本机 MySQL 8.0.45）**
 
@@ -143,8 +157,8 @@ pnpm install && pnpm dev
 | 教练 | 2 | 13800000002 | fitmate123 | 李强，资质已通过（ACTIVE） |
 | 管理员 | 3 | 13800000003 | fitmate123 | 审核与运营 |
 
-> 登录接口与 JWT 在第 9 周落地（ADR-005）。在此之前，接口用请求头 `X-User-Id: 1` 模拟身份，
-> **这不是安全方案**，仅用于本地联调。
+> 已实现 `POST /api/v1/auth/login` 与 JWT（HS256，2 小时有效，见 ADR-005）。
+> 令牌只含 `userId` 与 `role`，不含手机号等个人信息；越权判定仍在各模块 application 层。
 
 ## 构建备注
 
