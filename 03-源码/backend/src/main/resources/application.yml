@@ -17,6 +17,13 @@ spring:
   jackson:
     time-zone: Asia/Shanghai
     date-format: yyyy-MM-dd HH:mm:ss
+  rabbitmq:
+    # 仅当 fitmate.mq.enabled=true 时才会建立连接
+    host: ${MQ_HOST:localhost}
+    port: ${MQ_PORT:5672}
+    username: ${MQ_USERNAME:guest}
+    password: ${MQ_PASSWORD:guest}
+    connection-timeout: 3000
 
 mybatis-plus:
   configuration:
@@ -42,3 +49,15 @@ management:
     web:
       exposure:
         include: health,info
+
+# ---------------------------------------------------------------
+# 业务配置
+# ---------------------------------------------------------------
+fitmate:
+  mq:
+    # false = 进程内分发（单机演示，少一个故障点）；true = RabbitMQ
+    # 两种模式共用同一套 Outbox + 幂等表，业务语义一致（见 ADR-007）
+    enabled: ${MQ_ENABLED:false}
+  outbox:
+    poll-ms: ${OUTBOX_POLL_MS:2000}
+    initial-delay-ms: ${OUTBOX_INITIAL_DELAY_MS:5000}

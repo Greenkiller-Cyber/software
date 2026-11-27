@@ -21,6 +21,12 @@
 """
 import argparse
 import os
+import sys
+
+# Windows 控制台默认 GBK，输出 ✅ 这类字符会抛 UnicodeEncodeError，
+# 导致"校验通过"却以退出码 1 结束（CI 会误判为失败）。这里显式降级为可替换的 UTF-8。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 import re
 import sys
 
@@ -155,12 +161,12 @@ def main():
         return 0
 
     if errors:
-        print("❌ 架构约束校验未通过，共 %d 处：" % len(errors))
+        print("[FAIL] 架构约束校验未通过，共 %d 处：" % len(errors))
         for e in errors:
             print("  -", e)
         return 1
 
-    print("✅ 架构约束校验通过：无反向依赖、无禁止引用。")
+    print("[OK] 架构约束校验通过：无反向依赖、无禁止引用。")
     return 0
 
 

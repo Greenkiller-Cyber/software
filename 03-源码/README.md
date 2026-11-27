@@ -11,7 +11,11 @@
 │   └── src/main/
 │       ├── java/com/fitmate/
 │       │   ├── common/            # 统一响应、错误码、异常处理、健康检查
-│       │   └── exercise/          # 模块示例（四层完整落地）
+│       │   │   ├── event/         # 事件分发（本地 / RabbitMQ 两种实现）
+│       │   │   └── outbox/        # 本地消息表 + 中继器
+│       │   ├── exercise/          # 动作库（四层完整落地）
+│       │   ├── execution/         # 训练执行：会话、组次、打卡写路径
+│       │   └── stats/             # 统计：幂等消费 → 日聚合 → 查询
 │       │       ├── controller/      # 接入层
 │       │       ├── application/     # 应用层
 │       │       ├── domain/          # 领域层（无框架注解）
@@ -71,19 +75,43 @@ pnpm install && pnpm dev
 |----|------|------|
 | 后端健康检查 | `http://localhost:8080/api/v1/health` | `{"code":0,"data":{"status":"UP",...}}` |
 | 动作列表 | `http://localhost:8080/api/v1/exercises` | 需数据库就绪，返回动作数组 |
+| 开始训练 | `POST /api/v1/sessions` | 需 `X-User-Id` 头；返回会话 ID 与 ONGOING |
+| 记录一组 | `POST /api/v1/sessions/{id}/sets` | 需 `clientToken`；重复提交返回 `duplicated=true` |
+| 容量曲线 | `GET /api/v1/stats/tonnage?from=&to=` | 返回每日容量与总组数 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
-### 4 已实现状态（2026-11-23）
+> 打卡接口需要请求头 `X-User-Id`（JWT 在第 9 周接入，见 ADR-005）。示例：
+>
+> ```bash
+> curl -X POST localhost:8080/api/v1/sessions -H "X-User-Id: 1"
+> curl -X POST localhost:8080/api/v1/sessions/1/sets -H "X-User-Id: 1" \
+>      -H "Content-Type: application/json" \
+>      -d '{"exerciseId":1,"setIndex":1,"weightKg":100,"reps":8,"rpe":8,"clientToken":"demo-1"}'
+> ```
+
+### 4 已实现状态（2026-11-27）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
-| 工程可编译 | ✅ | `mvn package` 成功，产出 27MB 可执行 jar |
-| 应用可启动 | ✅ | 无数据库时仍可启动，健康检查返回 UP |
-| 单元测试 | ✅ | 4 个用例通过（`mvn test`） |
+| 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
+| 应用可启动 | ✅ | 无数据库时仍可启动（3.7s），健康检查返回 UP |
+| 单元测试 | ✅ | 14 个用例通过（`mvn test`） |
 | 建表脚本 | ✅ | `V1__init.sql` 共 19 张表 |
 | 动作库接口 | ⚠️ 待数据库 | 代码完成，需 MySQL 起容器后联调 |
-| 其余 6 个模块 | ⬜ 未开始 | 按 `exercise` 模板复制 |
+| 打卡链路（会话/组次/幂等/Outbox） | ⚠️ 待数据库 | 代码与单测完成；需 MySQL 验证唯一约束与 upsert |
+| 统计（幂等消费/日聚合/容量曲线） | ⚠️ 待数据库 | 同上 |
+| 参数校验与错误码 | ✅ | 实测：非法次数/缺参/坏 JSON/超范围均返回 400 + 业务码 |
+| 其余模块（account/plan/coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+
+### 5 异步模式（两种，语义一致）
+
+| 模式 | 开启方式 | 适用 | 说明 |
+|------|---------|------|------|
+| 本地分发（默认） | `MQ_ENABLED=false` | 单机开发/演示 | 进程内路由，无 MQ 依赖；仍走 `t_outbox` 与幂等表 |
+| RabbitMQ | `MQ_ENABLED=true` | 答辩加分项（C3 演示） | topic 交换机 `fitmate.event`，队列 `fitmate.stat.daily` |
+
+两种模式**共用同一套 Outbox 与消费幂等**，切换只改配置，业务代码零改动（ADR-007）。
 
 ### 5 测试账号
 
@@ -104,4 +132,4 @@ pnpm install && pnpm dev
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] `docker compose up` 可一键起依赖
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 4 个，随模块补齐）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 14 个 ✅）

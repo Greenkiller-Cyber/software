@@ -70,6 +70,29 @@
 
 ---
 
+## 2026-11-27　打卡链路（Outbox + 幂等消费）：被扫描范围与校验脚本各坑了一次
+
+- **场景**：实现 C3 异步场景——组次写入 → 本地消息表 → 事件投递 → 日聚合，含幂等消费与重试。
+- **使用的 Skill**：module-generator（生成 execution / stats 两个模块骨架）
+- **AI 初次产出（两个真实缺陷）**：
+  1. 把 `OutboxMapper` 放在 `com.fitmate.common.outbox`，而启动类只扫描 `com.fitmate.**.infrastructure.persistence`，
+     应用启动直接失败：`required a bean of type 'OutboxMapper' that could not be found`；
+  2. `check-layering.py` 在 Windows 控制台（GBK）打印 `✅` 时抛 `UnicodeEncodeError`，
+     **校验其实通过了，退出码却是 1** —— CI 会把它当成失败。
+- **我的修正**：
+  1. 把 `OutboxDO` / `OutboxMapper` / `OutboxRepositoryImpl` 移到 `common/outbox/infrastructure/persistence/`，
+     与「实现放 infrastructure」的约定一致，也让扫描规则保持单一；没有用"把扫描范围放大"来绕过，
+     因为那会把 `OutboxRepository` 这类接口也当成 Mapper 注册；
+  2. 脚本开头 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")`，并把 `✅/❌` 换成 `[OK]/[FAIL]`；
+     重跑后退出码为 0。
+- **为什么**：两个缺陷都是"通过/失败信号本身出错"的类型——前者让应用起不来（很容易发现），
+  后者更危险：**它让人在真正违规时也看到红色输出，久而久之就不再信任校验**。
+  工具的正确性要和被测代码一样被验证，这次就是靠"故意传错参数跑一遍"暴露出来的。
+- **对 Skill 的改进**：`project-scaffold` 的目录规范里补一条"Mapper 必须落在 `infrastructure/persistence` 下"；
+  `module-generator` 的模板把 Outbox/事件相关类按同一规则生成。
+
+---
+
 ## 写作提醒
 
 - 每一条都要有**"我的修正"**和**"为什么"**，这是评分关注点
