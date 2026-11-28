@@ -12,18 +12,24 @@
 │       ├── java/com/fitmate/
 │       │   ├── common/            # 统一响应、错误码、异常处理、健康检查
 │       │   │   ├── event/         # 事件分发（本地 / RabbitMQ 两种实现）
-│       │   │   └── outbox/        # 本地消息表 + 中继器
+│       │   │   ├── outbox/        # 本地消息表 + 中继器
+│       │   │   └── security/      # JWT、拦截器、手机号哈希/加密、BCrypt
+│       │   ├── account/           # 账号：登录、注册、当前用户
 │       │   ├── exercise/          # 动作库（四层完整落地）
 │       │   ├── execution/         # 训练执行：会话、组次、打卡写路径
 │       │   └── stats/             # 统计：幂等消费 → 日聚合 → 查询
-│       │       ├── controller/      # 接入层
-│       │       ├── application/     # 应用层
-│       │       ├── domain/          # 领域层（无框架注解）
-│       │       └── infrastructure/  # 基础设施层（DO / Mapper / Repository 实现）
-│       └── resources/
-│           ├── application.yml    # 配置，敏感项走环境变量
-│           └── db/V1__init.sql    # 建表脚本（与说明书 §4.2 数据字典 1:1）
-├── frontend/                      # Vue 3 + Vite（第 9 周起）
+│       ├── resources/
+│       │   ├── application.yml    # 配置，敏感项走环境变量
+│       │   └── db/
+│       │       ├── V1__init.sql        # 建表（与说明书 §4.2 数据字典 1:1）
+│       │       ├── V2__seed.sql        # 账号/动作/授权等基础演示数据
+│       │       └── V3__demo_history.sql # 30 天训练明细 + 回填日统计
+├── frontend/                      # Vue 3 + Vite：登录、概览、打卡、动作库
+│   ├── src/api/                   # axios 封装与接口函数
+│   ├── src/stores/                # Pinia（认证状态）
+│   ├── src/router/                # 路由与登录守卫
+│   ├── src/views/                 # 4 个页面
+│   └── src/components/            # ECharts 封装
 ├── docs/api/openapi.yaml          # 接口契约
 └── docker-compose.yml             # 一键起 MySQL / Redis / RabbitMQ
 ```
@@ -41,7 +47,7 @@
 | MySQL | 8.0 | 主库，字符集 utf8mb4 |
 | Redis | 7 | 缓存（可选，缺失时统计降级查库） |
 | RabbitMQ | 3.12 | 异步聚合（可选，缺失时退化为同步） |
-| Node.js + pnpm | 18+ / 8+ | 前端（第 9 周起需要） |
+| Node.js + npm | 18+（本机 24.14.0）/ npm 10+ | 前端构建；npm 源已配 npmmirror |
 
 ### 2 启动步骤
 
@@ -56,8 +62,10 @@ docker compose up -d
 mysql -u root -p -e "CREATE DATABASE fitmate DEFAULT CHARSET utf8mb4;"
 mysql -u root -p fitmate < backend/src/main/resources/db/V1__init.sql
 
-# 3.5 演示数据（可选，但答辩必做：否则统计页全是空图）
+# 3.5 演示数据（答辩必做：否则统计页全是空图）
 mysql -u root -p fitmate < backend/src/main/resources/db/V2__seed.sql
+# 3.6 历史演示数据（30 天训练明细 + 回填日统计，让趋势图有形状）
+mysql -u root -p fitmate < backend/src/main/resources/db/V3__demo_history.sql
 
 # 若中文被控制台代码页弄乱（报 Data too long / 乱码），改用 source + 显式字符集：
 #   mysql -u root -p fitmate --default-character-set=utf8mb4 -e "source <绝对路径>/V2__seed.sql"
@@ -67,9 +75,10 @@ cd backend
 mvn spring-boot:run
 # 或：mvn package && java -jar target/fitmate-backend-0.1.0-SNAPSHOT.jar
 
-# 5. 启动前端（第 9 周起）
-cd ../frontend
-pnpm install && pnpm dev
+# 5. 启动前端（另开一个终端）
+cd frontend
+npm install          # 首次
+npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 ```
 
 > 环境变量（`application.yml` 中已给出默认值，可用同名环境变量覆盖）：
@@ -107,7 +116,7 @@ pnpm install && pnpm dev
 >
 > Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
-### 4 已实现状态（2026-11-27，已在 MySQL 8.0.45 上实测）
+### 4 已实现状态（2026-11-28，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
@@ -126,6 +135,9 @@ pnpm install && pnpm dev
 | 登录与 JWT | ✅ | 正确密码返回令牌；错误密码/未注册/伪造令牌/无令牌均 401，禁用账号 403 |
 | 注册 | ✅ | 手机号以哈希+密文入库、自动创建默认档案、重复注册 409 |
 | 令牌隔离 | ✅ | 旧 `X-User-Id` 头已失效（401 缺少访问令牌），身份只认 JWT |
+| 前端骨架 | ✅ | Vue 3.5 + Vite 5 + Pinia + Element Plus + ECharts；
+pm run build 通过（vue-tsc 无类型错误） |
+| 前后端联调 | ✅ | 经 Vite 代理实测：健康检查 200、登录拿到令牌、动作库 12 条、曲线 7 个点、无令牌 401 |
 | 其余模块（plan/coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
 
 **端到端实测记录（2026-11-27，本机 MySQL 8.0.45）**
@@ -149,7 +161,7 @@ pnpm install && pnpm dev
 
 两种模式**共用同一套 Outbox 与消费幂等**，切换只改配置，业务代码零改动（ADR-007）。
 
-### 5 测试账号（`V2__seed.sql` 提供，密码统一 `fitmate123`）
+### 6 测试账号（`V2__seed.sql` 提供，密码统一 `fitmate123`）
 
 | 角色 | ID | 手机号 | 密码 | 说明 |
 |------|----|--------|------|------|
@@ -160,6 +172,39 @@ pnpm install && pnpm dev
 > 已实现 `POST /api/v1/auth/login` 与 JWT（HS256，2 小时有效，见 ADR-005）。
 > 令牌只含 `userId` 与 `role`，不含手机号等个人信息；越权判定仍在各模块 application 层。
 
+## 前端说明（`frontend/`）
+
+### 页面
+
+| 路由 | 页面 | 内容 |
+|------|------|------|
+| `/login` | 登录 | 手机号 + 密码，登录后跳回原页面；页面底部列出演示账号 |
+| `/dashboard` | 训练概览 | 4 个指标卡（总容量/总组数/训练天数/日均）+ ECharts 柱线组合图，可切 7/14/30 天 |
+| `/checkin` | 今日打卡 | 开始会话 → 选动作 → 填重量/次数/RPE → 记录（每层显示本场累计）→ 结束会话 |
+| `/exercises` | 动作库 | 按肌群、器械筛选，含难度与动作要领 |
+
+### 实现要点
+
+- **令牌存 sessionStorage**：关闭标签页即失效；不用 localStorage 以免 XSS 直接取到长期令牌。
+- **幂等键由前端生成**：`crypto.randomUUID()` 作为 `clientToken`，同一次点击重试复用同一个键，后端据此判重。
+- **会话可恢复**：会话 ID 存 sessionStorage，刷新页面不会丢当前训练。
+- **401 统一处理**：axios 响应拦截器清令牌并跳登录，页面不用各写一遍。
+- **权限不在前端**：隐藏按钮只是体验，越权拦截在后端 application 层（ADR-005）。
+
+### 命令
+
+```bash
+npm install     # 首次，约 100 个包（源已配 npmmirror）
+npm run dev     # 开发，http://localhost:5173，/api 代理到 127.0.0.1:8080
+npm run build   # 类型检查 + 生产构建，产物在 dist/（约 1.5MB）
+npm run preview # 预览 dist
+```
+
+> **Windows 构建报 `esbuild ... Access is denied`**：把临时目录指到项目内即可 ——
+> `$env:TEMP="$PWD\.tmp"; $env:TMP="$env:TEMP"; npm run build`。
+> 原因是系统临时目录的清理权限被安全软件拦了，与代码无关。
+
+> 前端产物只上传 `dist/`，不在服务器装 Node（§6.6 资源规划：4 GB 内存不叠加 Node 构建）。
 ## 构建备注
 
 - **离线构建**：把依赖仓库指向工作区内目录即可，避免写系统 `~/.m2`：
