@@ -101,6 +101,10 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 当前计划 | `GET /api/v1/plans/current` | 训练日 + 日期 + 动作（来自生成时快照） |
 | 模板列表 | `GET /api/v1/templates` | 已发布模板 |
 | 放弃计划 | `POST /api/v1/plans/{id}/abandon` | 仅自己的 ACTIVE 计划；越权 403 |
+| 授权教练 | `POST /api/v1/coach/authorizations` | 仅 MEMBER；默认 SUMMARY、90 天；重复授权 409 |
+| 收回授权 | `DELETE /api/v1/coach/authorizations/{coachId}` | 收回后教练立即 403（判定不缓存） |
+| 教练看学员 | `GET /api/v1/coach/members` | 仅 COACH；近 7 天容量 + 最近训练日 |
+| 学员摘要 | `GET /api/v1/coach/members/{id}/summary` | SUMMARY 返回 `points: null`，DETAIL 才给逐日明细 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
@@ -145,7 +149,22 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 前后端联调 | ✅ | 经 Vite 代理实测：健康检查 200、登录拿到令牌、动作库 12 条、曲线 7 个点、无令牌 401 |
 | 训练计划 | ✅ | 生成 4 周 × 3 练（12 天 / 44 个动作项）；重复生成 409；教练调用 403；放弃后可重建 |
 | 计划快照 | ✅ | `t_plan.snapshot_json` 存 3 天结构；模板改版不影响已生成计划 |
-| 其余模块（coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+| 教练授权（C1） | ✅ | 授予/收回/校验全通；收回后立即 403；SUMMARY 与 DETAIL 返回内容不同 |
+| 其余模块（notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+
+**教练授权实测记录（2026-12-01，后端 9080 + MySQL 8.0.45）**
+
+| 步骤 | 结果 |
+|------|------|
+| 教练看学员列表 | 1 人（张伟），`tonnage7d=6880`，最近训练日 2026-11-28 |
+| 教练看摘要（DETAIL） | `points` 3 条，`total=6880.00` |
+| 会员收回授权 | 200；库中该行 `status=REVOKED`、`revoked_at` 有值 |
+| 收回后教练再查 | 403「未获得该会员的数据查看授权」 |
+| 收回后教练列表 | `[]` |
+| 重新授权（SUMMARY, 30 天） | 200；新行 ACTIVE，旧行保留为 REVOKED |
+| SUMMARY 下查摘要 | `points: null`（只给总量，不给逐日明细） |
+| 重复授权 | 409「已存在生效中的授权（至 2026-12-31）」 |
+| 会员调教练接口 / 管理员发起授权 | 均 403 |
 
 **计划模块实测记录（2026-12-01，后端 9080 + MySQL 8.0.45）**
 
