@@ -1,9 +1,11 @@
 package com.fitmate.account.infrastructure.persistence;
 
+import com.fitmate.account.domain.MemberProfile;
 import com.fitmate.account.domain.MemberProfileRepository;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 
 /**
  * 档案仓储实现。
@@ -33,5 +35,12 @@ public class MemberProfileRepositoryImpl implements MemberProfileRepository {
         d.setEquipmentMask(DEFAULT_EQUIPMENT_MASK);
         d.setCoachVisibleScope("NONE");
         mapper.insert(d);
+    }
+
+    @Override
+    public Optional<MemberProfile> find(Long memberId) {
+        return Optional.ofNullable(mapper.selectById(memberId)).map(d -> new MemberProfile(
+                d.getMemberId(), d.getHeightCm(), d.getWeightKg(), d.getTrainingYears(),
+                d.getGoal(), d.getEquipmentMask(), d.getCoachVisibleScope()));
     }
 }

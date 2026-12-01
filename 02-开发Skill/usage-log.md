@@ -14,6 +14,7 @@
 | 5 | 2026-11-27 | 接本地 MySQL 做真实验证 | project-scaffold + module-generator | 是（中文 SQL 管道转码 / 异步断言早于收敛） | 是（seed 脚本 + 中继延迟） |
 | 6 | 2026-11-27 | 账号模块与 JWT 登录 | module-generator | 是（`@Transactional(readOnly=true)` 里写库） | 是（模板加约束说明） |
 | 7 | 2026-11-28 | 前端脚手架（4 个页面） | project-scaffold | 是（peer 冲突 / esbuild 临时目录 / 只监听 IPv6） | 是（补环境自检三条） |
+| 8 | 2026-12-01 | 训练计划模块 | module-generator | 是（Windows 保留端口段 / PowerShell 引号吃 JSON） | 是（README 排错清单） |
 
 ---
 
@@ -153,6 +154,25 @@
   报错栈里全是 esbuild 内部函数，很容易去翻 rollup 配置，实际只需要改一个环境变量。
 - **对 Skill 的改进**：`project-scaffold` 的前端模板补三段"环境自检"：
   依赖 peer 冲突时先看要求而非绕过；构建前把 `TEMP` 指到项目内；联调探测脚本同时覆盖 IPv4/IPv6。
+
+---
+## 2026-12-01　"端口被占用"但 netstat 查不到：Windows 保留端口段
+
+- **场景**：实现训练计划模块后启动后端联调，报 `Port 8080 was already in use`。
+- **误导性**：`netstat -ano | findstr :8080` 什么都没有，`Get-NetTCPConnection` 也查不到监听。
+  按常规思路会去杀进程、换端口、怀疑残留的 jar —— 全都不解决。
+- **真正原因**：`netsh int ipv4 show excludedportrange protocol=tcp` 显示 **8047–8146 整段被 Windows 保留**
+  （Hyper-V / WSL 的动态端口保留，重启后重新随机，跟我的进程无关）。
+  落在保留段里的端口绑定会直接失败，但不会出现在 netstat 里 —— 所以"查不到占用"和"启动失败"同时成立。
+- **我的修正**：
+  1. 用排除段命令确认，而不是继续在进程层面找；
+  2. 保留段是系统级的，改端口比对抗系统更划算：本次联调用 `--server.port=9080`，
+     并把前端代理改成读 `VITE_PROXY_TARGET`（默认仍是 8080，不破坏文档与其他机器）；
+  3. 把这条写进 README 排错清单 —— 它在任何 Windows 开发机上都会复现。
+- **顺带记一个**：PowerShell 里 `curl --data-binary '{"phone":"..."}'` 的单引号内 JSON 会被参数解析剥掉引号，
+  后端收到 `{phone:...}` 报"请求体格式错误"。改成写临时 `.json` 文件 + `--data-binary "@file"` 才稳定。
+- **为什么值得记**：两次"看起来是代码/配置问题"的故障，根因都在 Windows 与 PowerShell 的引号、端口规则上。
+  先验证环境假设，再改代码。
 
 ---
 ## 写作提醒

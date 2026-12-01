@@ -17,7 +17,10 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8080',
+        // 默认 8080。若本机 8080 落在 Windows 保留端口段（Hyper-V/WSL 动态保留，
+        // 现象是后端报 "Port 8080 was already in use" 但 netstat 查不到占用），
+        // 用 VITE_PROXY_TARGET=http://127.0.0.1:9080 覆盖，后端同时设 SERVER_PORT=9080。
+        target: process.env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
     },

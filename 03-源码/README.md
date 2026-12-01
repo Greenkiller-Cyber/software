@@ -66,6 +66,8 @@ mysql -u root -p fitmate < backend/src/main/resources/db/V1__init.sql
 mysql -u root -p fitmate < backend/src/main/resources/db/V2__seed.sql
 # 3.6 历史演示数据（30 天训练明细 + 回填日统计，让趋势图有形状）
 mysql -u root -p fitmate < backend/src/main/resources/db/V3__demo_history.sql
+# 3.7 训练模板（计划模块需要已发布模板才能生成计划）
+mysql -u root -p fitmate < backend/src/main/resources/db/V4__seed_template.sql
 
 # 若中文被控制台代码页弄乱（报 Data too long / 乱码），改用 source + 显式字符集：
 #   mysql -u root -p fitmate --default-character-set=utf8mb4 -e "source <绝对路径>/V2__seed.sql"
@@ -95,6 +97,10 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 开始训练 | `POST /api/v1/sessions` | 需令牌；返回会话 ID 与 ONGOING |
 | 记录一组 | `POST /api/v1/sessions/{id}/sets` | 需 `clientToken`；重复提交返回 `duplicated=true` |
 | 容量曲线 | `GET /api/v1/stats/tonnage?from=&to=` | 返回每日容量与总组数 |
+| 生成计划 | `POST /api/v1/plans` | 4 周 × 每周 N 练；已有 ACTIVE 计划时 409 |
+| 当前计划 | `GET /api/v1/plans/current` | 训练日 + 日期 + 动作（来自生成时快照） |
+| 模板列表 | `GET /api/v1/templates` | 已发布模板 |
+| 放弃计划 | `POST /api/v1/plans/{id}/abandon` | 仅自己的 ACTIVE 计划；越权 403 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
@@ -116,13 +122,13 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 >
 > Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
-### 4 已实现状态（2026-11-28，已在 MySQL 8.0.45 上实测）
+### 4 已实现状态（2026-12-01，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | 27 个用例通过（`mvn test`） |
+| 单元测试 | ✅ | 37 个用例通过（`mvn test`） |
 | 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -135,10 +141,23 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 登录与 JWT | ✅ | 正确密码返回令牌；错误密码/未注册/伪造令牌/无令牌均 401，禁用账号 403 |
 | 注册 | ✅ | 手机号以哈希+密文入库、自动创建默认档案、重复注册 409 |
 | 令牌隔离 | ✅ | 旧 `X-User-Id` 头已失效（401 缺少访问令牌），身份只认 JWT |
-| 前端骨架 | ✅ | Vue 3.5 + Vite 5 + Pinia + Element Plus + ECharts；
-pm run build 通过（vue-tsc 无类型错误） |
+| 前端骨架 | ✅ | Vue 3.5 + Vite 5 + Pinia + Element Plus + ECharts；`npm run build` 通过（vue-tsc 无类型错误） |
 | 前后端联调 | ✅ | 经 Vite 代理实测：健康检查 200、登录拿到令牌、动作库 12 条、曲线 7 个点、无令牌 401 |
-| 其余模块（plan/coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+| 训练计划 | ✅ | 生成 4 周 × 3 练（12 天 / 44 个动作项）；重复生成 409；教练调用 403；放弃后可重建 |
+| 计划快照 | ✅ | `t_plan.snapshot_json` 存 3 天结构；模板改版不影响已生成计划 |
+| 其余模块（coach/notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+
+**计划模块实测记录（2026-12-01，后端 9080 + MySQL 8.0.45）**
+
+| 步骤 | 结果 |
+|------|------|
+| `POST /api/v1/plans`（会员 1） | 计划 #1，12 个训练日，首日重点「杠铃卧推 · 哑铃肩推」 |
+| 再次 `POST` | 409「已有进行中的计划（#1）」 |
+| 教练（角色 COACH）调用 | 403「只有会员可以管理自己的训练计划」 |
+| `GET /api/v1/plans/current` | `currentWeek=1`，12 天、44 个动作项 |
+| `POST /plans/1/abandon` | 200，库中状态 → `ABORTED` |
+| 放弃后重新生成 | 计划 #2，ACTIVE；`uk_active_plan` 未冲突 |
+| 教练放弃他人计划 | 403（不区分"不存在"与"无权限"） |
 
 **端到端实测记录（2026-11-27，本机 MySQL 8.0.45）**
 
@@ -205,6 +224,17 @@ npm run preview # 预览 dist
 > 原因是系统临时目录的清理权限被安全软件拦了，与代码无关。
 
 > 前端产物只上传 `dist/`，不在服务器装 Node（§6.6 资源规划：4 GB 内存不叠加 Node 构建）。
+
+## 排错清单（实测踩过的坑）
+
+| 现象 | 原因 | 处理 |
+|------|------|------|
+| 后端报 `Port 8080 was already in use`，但 `netstat` 查不到占用 | 8080 落在 Windows **保留端口段**（Hyper-V/WSL 动态保留） | `netsh int ipv4 show excludedportrange protocol=tcp` 确认；改用 `SERVER_PORT=9080` 启动，前端加 `VITE_PROXY_TARGET=http://127.0.0.1:9080`。管理员 `net stop winnat && net start winnat` 可重排保留段 |
+| `curl --data-binary '{"phone":"..."}'` 报「请求体格式错误」 | PowerShell 会剥掉单引号内的 JSON 引号 | 把 body 写进 `.json` 文件，用 `--data-binary "@body.json"` |
+| 浏览器开 `127.0.0.1:5173` 打不开，`localhost:5173` 正常 | Vite 只监听 IPv6 的 `::1` | 用 `localhost`，或 `vite --host 127.0.0.1` |
+| `npm run build` 报 `esbuild ... Access is denied` | 系统临时目录被安全软件拦 | `$env:TEMP="$PWD\.tmp"; $env:TMP="$env:TEMP"` |
+| 重启后后端健康检查 200，但打卡报数据库错 | MySQL80 服务未启动 | `net start MySQL80` |
+
 ## 构建备注
 
 - **离线构建**：把依赖仓库指向工作区内目录即可，避免写系统 `~/.m2`：

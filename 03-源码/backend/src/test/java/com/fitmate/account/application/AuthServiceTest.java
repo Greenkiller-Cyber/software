@@ -190,5 +190,11 @@ class AuthServiceTest {
         public void createDefault(Long memberId) {
             created.add(memberId);
         }
+
+        @Override
+        public java.util.Optional<com.fitmate.account.domain.MemberProfile> find(Long memberId) {
+            // 账号测试不关心档案读取；计划模块的测试有自己的假实现
+            return java.util.Optional.empty();
+        }
     }
 }

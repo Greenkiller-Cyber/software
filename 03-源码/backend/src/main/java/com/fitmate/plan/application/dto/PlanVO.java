@@ -1,0 +1,41 @@
+package com.fitmate.plan.application.dto;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 计划视图。一次返回「计划头 + 全部训练日 + 每日动作」，
+ * 避免前端为了渲染一周训练再发 4 个请求。
+ */
+public record PlanVO(
+        Long id,
+        String goal,
+        String status,
+        LocalDate startDate,
+        int totalWeeks,
+        int currentWeek,
+        List<DayVO> days
+) {
+
+    /**
+     * @param items 来自生成时的快照：模板改版/下架不影响已生成的计划
+     */
+    public record DayVO(
+            int weekIndex,
+            int dayIndex,
+            LocalDate planDate,
+            String focus,
+            String status,
+            List<ItemVO> items
+    ) {
+    }
+
+    public record ItemVO(
+            Long exerciseId,
+            String name,
+            int sets,
+            int reps,
+            int restSec
+    ) {
+    }
+}
