@@ -1,9 +1,14 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getToken } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 
 /**
- * 路由表。守卫只做"有没有令牌"的粗筛 ——
- * 令牌是否有效由后端判定（过期会在首次请求时 401，拦截器跳登录）。
+ * 路由表。守卫分两步：
+ * 1. 没有令牌 → 去登录（粗筛；令牌是否有效由后端定，过期会在首次请求时 401）；
+ * 2. 有令牌但页面限定了角色 → 不匹配时送回该角色的首页。
+ *
+ * 注意：**前端角色限制只是体验**。真正的越权拦截在后端 application 层，
+ * 隐藏入口不等于安全（见 ADR-005）。
  */
 const router = createRouter({
   history: createWebHistory(),
@@ -17,19 +22,25 @@ const router = createRouter({
     {
       path: '/',
       component: () => import('@/layouts/AppLayout.vue'),
-      redirect: '/dashboard',
+      redirect: () => ({ name: homeOf(useAuthStore().user?.role) }),
       children: [
         {
           path: 'dashboard',
           name: 'dashboard',
           component: () => import('@/views/DashboardView.vue'),
-          meta: { title: '训练概览' },
+          meta: { title: '训练概览', roles: ['MEMBER'] },
+        },
+        {
+          path: 'plan',
+          name: 'plan',
+          component: () => import('@/views/PlanView.vue'),
+          meta: { title: '训练计划', roles: ['MEMBER'] },
         },
         {
           path: 'checkin',
           name: 'checkin',
           component: () => import('@/views/CheckInView.vue'),
-          meta: { title: '打卡' },
+          meta: { title: '打卡', roles: ['MEMBER'] },
         },
         {
           path: 'exercises',
@@ -37,16 +48,47 @@ const router = createRouter({
           component: () => import('@/views/ExercisesView.vue'),
           meta: { title: '动作库' },
         },
+        {
+          path: 'notifications',
+          name: 'notifications',
+          component: () => import('@/views/NotificationsView.vue'),
+          meta: { title: '消息中心' },
+        },
+        {
+          path: 'coach',
+          name: 'coach',
+          component: () => import('@/views/CoachView.vue'),
+          meta: { title: '我的学员', roles: ['COACH'] },
+        },
       ],
     },
-    { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
-router.beforeEach((to) => {
+/** 角色首页：教练登录后直接落在学员列表，会员落在概览 */
+function homeOf(role?: string): 'coach' | 'dashboard' {
+  return role === 'COACH' ? 'coach' : 'dashboard'
+}
+
+router.beforeEach(async (to) => {
   if (to.meta.public) return true
   if (!getToken()) {
     return { name: 'login', query: { redirect: to.fullPath } }
+  }
+
+  const auth = useAuthStore()
+  // 刷新页面后内存里的用户信息为空，必须先拉一次才能判角色
+  if (!auth.user) {
+    await auth.loadMe()
+    if (!auth.user) {
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
+  }
+
+  const roles = to.meta.roles as string[] | undefined
+  if (roles && !roles.includes(auth.user.role)) {
+    return { name: homeOf(auth.user.role) }
   }
   return true
 })

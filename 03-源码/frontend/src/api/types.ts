@@ -78,3 +78,76 @@ export interface PendingSet {
   reps: number
   rpe: number | null
 }
+/** 计划状态，与 plan/domain/PlanStatus 对应 */
+export type PlanStatus = 'DRAFT' | 'ACTIVE' | 'COMPLETED' | 'ABORTED'
+
+/** 计划里的一个动作项（来自生成时的快照） */
+export interface PlanItemVO {
+  exerciseId: number
+  name: string
+  sets: number
+  reps: number
+  restSec: number
+}
+
+/** 计划里的一个训练日 */
+export interface PlanDayVO {
+  weekIndex: number
+  dayIndex: number
+  planDate: string
+  focus: string
+  status: string
+  items: PlanItemVO[]
+}
+
+/** 计划，与 PlanVO 对应 */
+export interface PlanVO {
+  id: number
+  goal: string
+  status: PlanStatus
+  startDate: string
+  totalWeeks: number
+  currentWeek: number
+  days: PlanDayVO[]
+}
+
+/** 模板，与 TemplateVO 对应 */
+export interface TemplateVO {
+  id: number
+  name: string
+  goal: string
+  daysPerWeek: number
+}
+
+/** 通知，与 NotificationVO 对应 */
+export interface NotificationVO {
+  id: number
+  type: string
+  title: string
+  message: string | null
+  read: boolean
+  readAt: string | null
+  createdAt: string
+}
+
+/** 教练的学员，与 CoachMemberVO 对应 */
+export interface CoachMemberVO {
+  memberId: number
+  nickname: string
+  scope: 'SUMMARY' | 'DETAIL'
+  expireAt: string
+  lastTrainDate: string | null
+  tonnage7d: number
+}
+
+/** 学员摘要，与 MemberSummaryVO 对应；SUMMARY 授权时 points 为 null */
+export interface MemberSummaryVO {
+  memberId: number
+  scope: 'SUMMARY' | 'DETAIL'
+  from: string
+  to: string
+  totalTonnage: number
+  totalSets: number
+  trainedDays: number
+  points: TonnagePoint[] | null
+}

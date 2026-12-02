@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { fetchUnreadCount } from '@/api/endpoints'
 
 const route = useRoute()
 const router = useRouter()
@@ -10,6 +11,34 @@ const auth = useAuthStore()
 
 const pageTitle = computed(() => (route.meta.title as string | undefined) ?? '')
 const initial = computed(() => auth.displayName.slice(0, 1) || 'F')
+const isCoach = computed(() => auth.user?.role === 'COACH')
+const unread = ref(0)
+
+/**
+ * 导航项按角色过滤：会员看不到"我的学员"，教练看不到"打卡/计划"。
+ * 这只是体验层 —— 后端每个接口还会各自校验角色，路由里也只是限制入
+ * （ADR-005：前端不承担安全职责）。
+ */
+const navItems = computed(() =>
+  [
+    { to: '/dashboard', label: '训练概览', roles: ['MEMBER'], icon: 'chart' },
+    { to: '/plan', label: '训练计划', roles: ['MEMBER'], icon: 'calendar' },
+    { to: '/checkin', label: '今日打卡', roles: ['MEMBER'], icon: 'check' },
+    { to: '/exercises', label: '动作库', roles: ['MEMBER', 'COACH', 'ADMIN'], icon: 'list' },
+    { to: '/coach', label: '我的学员', roles: ['COACH'], icon: 'users' },
+    { to: '/notifications', label: '消息中心', roles: ['MEMBER', 'COACH', 'ADMIN'], icon: 'bell' },
+  ].filter((item) => !auth.user || item.roles.includes(auth.user.role)),
+)
+
+async function refreshUnread() {
+  if (!auth.isLoggedIn) return
+  try {
+    unread.value = (await fetchUnreadCount()).count
+  } catch {
+    // 未读数只是辅助信息，失败不打扰用户
+    unread.value = 0
+  }
+}
 
 async function handleLogout() {
   try {
@@ -24,6 +53,10 @@ async function handleLogout() {
   auth.logout()
   await router.replace({ name: 'login' })
 }
+
+onMounted(refreshUnread)
+// 每次切换页面刷新一次即可；轮询会白白增加请求（真实产品里用 SSE/WebSocket）
+watch(() => route.fullPath, refreshUnread)
 </script>
 
 <template>
@@ -35,36 +68,47 @@ async function handleLogout() {
       </div>
 
       <nav class="nav">
-        <router-link class="nav__item" to="/dashboard">
-          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-            <path
-              d="M3 13h3V7H3v6Zm5.5 3h3V4h-3v12ZM14 13h3V9h-3v4Z"
-              fill="currentColor"
-            />
-          </svg>
-          <span>训练概览</span>
-        </router-link>
-        <router-link class="nav__item" to="/checkin">
-          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-            <path
-              d="M8.2 13.4 5.1 10.3l1.2-1.2 1.9 1.9 5.5-5.5 1.2 1.2-6.7 6.7Z"
-              fill="currentColor"
-            />
-          </svg>
-          <span>今日打卡</span>
-        </router-link>
-        <router-link class="nav__item" to="/exercises">
-          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-            <path
-              d="M3 11h2V9H3v2Zm3 2h2V7H6v6Zm4 2h2V5h-2v10Zm4-2h2V7h-2v6Zm3-2h2V9h-2v2Z"
-              fill="currentColor"
-            />
-          </svg>
-          <span>动作库</span>
+        <router-link v-for="item in navItems" :key="item.to" class="nav__item" :to="item.to">
+          <span class="nav__icon">
+            <svg v-if="item.icon === 'chart'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M3 13h3V7H3v6Zm5.5 3h3V4h-3v12ZM14 13h3V9h-3v4Z" fill="currentColor" />
+            </svg>
+            <svg v-else-if="item.icon === 'calendar'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path
+                d="M5 3h1.5v1.5h7V3H15v1.5h1.5V17H3.5V4.5H5V3Zm0 4v8.5h10V7H5Zm2 2h2.5v2.5H7V9Z"
+                fill="currentColor"
+              />
+            </svg>
+            <svg v-else-if="item.icon === 'check'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M8.2 13.4 5.1 10.3l1.2-1.2 1.9 1.9 5.5-5.5 1.2 1.2-6.7 6.7Z" fill="currentColor" />
+            </svg>
+            <svg v-else-if="item.icon === 'list'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path
+                d="M3 11h2V9H3v2Zm3 2h2V7H6v6Zm4 2h2V5h-2v10Zm4-2h2V7h-2v6Zm3-2h2V9h-2v2Z"
+                fill="currentColor"
+              />
+            </svg>
+            <svg v-else-if="item.icon === 'users'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path
+                d="M7 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm7 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM2 15c0-2.2 2.2-4 5-4s5 1.8 5 4v1H2v-1Zm11.2-2.6c2 .5 3.3 1.9 3.3 3.6v1h-4v-1c0-1.3-.5-2.4-1.3-3.2.6-.2 1.2-.3 2-.4Z"
+                fill="currentColor"
+              />
+            </svg>
+            <svg v-else viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path
+                d="M10 2a5 5 0 0 0-5 5v3.2L3.6 13h12.8L15 10.2V7a5 5 0 0 0-5-5Zm0 16a2 2 0 0 0 2-2H8a2 2 0 0 0 2 2Z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span>{{ item.label }}</span>
+          <span v-if="item.to === '/notifications' && unread > 0" class="nav__badge">
+            {{ unread > 99 ? '99+' : unread }}
+          </span>
         </router-link>
       </nav>
 
-      <div class="sidebar__foot">v0.1 · 课程演示版</div>
+      <div class="sidebar__foot">v0.1 · {{ isCoach ? '教练端' : '会员端' }}</div>
     </aside>
 
     <div class="main">
@@ -146,6 +190,10 @@ async function handleLogout() {
   transition: background 0.15s, color 0.15s;
 }
 
+.nav__icon {
+  display: inline-flex;
+}
+
 .nav__item:hover {
   background: #f2f5fa;
   color: var(--fm-text);
@@ -154,6 +202,20 @@ async function handleLogout() {
 .nav__item.router-link-active {
   background: var(--fm-primary-soft);
   color: var(--fm-primary);
+  font-weight: 600;
+}
+
+.nav__badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #f04438;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
   font-weight: 600;
 }
 
@@ -224,6 +286,10 @@ async function handleLogout() {
 .user__role {
   font-size: 12px;
   color: var(--fm-text-secondary);
+}
+
+.header__role-tag {
+  display: none;
 }
 
 .content {

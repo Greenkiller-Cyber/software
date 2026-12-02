@@ -32,7 +32,9 @@ async function handleSubmit() {
   try {
     const result = await auth.login(form.phone, form.password)
     ElMessage.success(`欢迎回来，${result.nickname}`)
-    const redirect = (route.query.redirect as string | undefined) ?? '/dashboard'
+    // 按角色落首页：教练没有会员的计划/打卡数据，落在概览只会看到一堆 403
+    const fallback = result.role === 'COACH' ? '/coach' : '/dashboard'
+    const redirect = (route.query.redirect as string | undefined) ?? fallback
     await router.replace(redirect)
   } catch {
     // 具体错误由 axios 拦截器统一提示，这里只需恢复按钮状态

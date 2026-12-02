@@ -20,6 +20,17 @@ const http: AxiosInstance = axios.create({
 
 const TOKEN_KEY = 'fitmate.token'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /**
+     * 预期内的失败不弹全局提示。
+     * 典型场景：`GET /plans/current` 在没有计划时返回 404 —— 这是正常状态，
+     * 页面自己有「还没有计划」的空态，再弹一个红色错误框只会让人以为接口坏了。
+     */
+    silent?: boolean
+  }
+}
+
 export function getToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY)
 }
@@ -59,6 +70,8 @@ http.interceptors.response.use(
       if (!location.pathname.startsWith('/login')) {
         location.replace(`/login?redirect=${encodeURIComponent(location.pathname)}`)
       }
+    } else if (error.config?.silent) {
+      // 调用方明确要求静默：只把错误抛回去，由页面自己决定空态怎么展示
     } else if (status === 403) {
       ElMessage.error(message || '没有权限执行该操作')
     } else if (message) {
