@@ -105,6 +105,10 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 收回授权 | `DELETE /api/v1/coach/authorizations/{coachId}` | 收回后教练立即 403（判定不缓存） |
 | 教练看学员 | `GET /api/v1/coach/members` | 仅 COACH；近 7 天容量 + 最近训练日 |
 | 学员摘要 | `GET /api/v1/coach/members/{id}/summary` | SUMMARY 返回 `points: null`，DETAIL 才给逐日明细 |
+| 通知列表 | `GET /api/v1/notifications?unreadOnly=&limit=` | 只返回自己的通知，未读优先 |
+| 未读数 | `GET /api/v1/notifications/unread-count` | 导航红点用 |
+| 标记已读 | `POST /api/v1/notifications/{id}/read` | 幂等；他人通知 404 |
+| 全部已读 | `POST /api/v1/notifications/read-all` | 返回实际更新条数 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
@@ -150,7 +154,7 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 训练计划 | ✅ | 生成 4 周 × 3 练（12 天 / 44 个动作项）；重复生成 409；教练调用 403；放弃后可重建 |
 | 计划快照 | ✅ | `t_plan.snapshot_json` 存 3 天结构；模板改版不影响已生成计划 |
 | 教练授权（C1） | ✅ | 授予/收回/校验全通；收回后立即 403；SUMMARY 与 DETAIL 返回内容不同 |
-| 其余模块（notify） | ⬜ 未开始 | 按 `execution` 模板复制 |
+| 消息中心 | ✅ | 会话结束 → Outbox → 中继 → 生成通知；未读数 / 已读 / 幂等全通；**7/7 模块完成** |
 
 **教练授权实测记录（2026-12-01，后端 9080 + MySQL 8.0.45）**
 
@@ -177,6 +181,17 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | `POST /plans/1/abandon` | 200，库中状态 → `ABORTED` |
 | 放弃后重新生成 | 计划 #2，ACTIVE；`uk_active_plan` 未冲突 |
 | 教练放弃他人计划 | 403（不区分"不存在"与"无权限"） |
+
+**消息中心实测记录（2026-12-02，后端 9080 + MySQL 8.0.45）**
+
+| 步骤 | 结果 |
+|------|------|
+| 开会话 → 记录 1 组 → 结束 | 200；`t_outbox` 新增 `notify.session.finished`，中继投递为 `SENT` |
+| 通知生成 | 1 条 `REPORT`「训练完成」；未读数 `2 → 标记已读 → 1` |
+| 同一会话重复结束 | 只生成 1 条通知（`consume_log` 拦截 `SESSION:16:finished:v1`） |
+| 教练读通知列表 | `[]`（只返回自己的，不是别人的） |
+| 标记他人 / 不存在通知 | 404「通知不存在」 |
+| **回归**：开会话后立刻结束 | 修复后 200，`durationSec=0`（修复前 500，见排错清单末行） |
 
 **端到端实测记录（2026-11-27，本机 MySQL 8.0.45）**
 
@@ -253,6 +268,8 @@ npm run preview # 预览 dist
 | 浏览器开 `127.0.0.1:5173` 打不开，`localhost:5173` 正常 | Vite 只监听 IPv6 的 `::1` | 用 `localhost`，或 `vite --host 127.0.0.1` |
 | `npm run build` 报 `esbuild ... Access is denied` | 系统临时目录被安全软件拦 | `$env:TEMP="$PWD\.tmp"; $env:TMP="$env:TEMP"` |
 | 重启后后端健康检查 200，但打卡报数据库错 | MySQL80 服务未启动 | `net start MySQL80` |
+| 开会话后**立刻**结束，`/finish` 报 500，日志 `Out of range value for column 'duration_sec'` | `started_at` 是 `DATETIME`（无小数位），MySQL 四舍五入到下一秒，读回来比 `now()` 还晚；`Duration.toSeconds()` 对负值返回 **-1**，写 `INT UNSIGNED` 越界 | 已在 `WorkoutSession.finish()` 夹紧为 `Math.max(0, seconds)`，并加回归测试 `WorkoutSessionTest.clampsNegativeDuration` |
+| `/api/v1/xxx//read`（双斜杠）返回 500 | Spring 6.1 的 `NoResourceFoundException` 被兜底成 500 | 已在 `GlobalExceptionHandler` 单独映射为 404 |
 
 ## 构建备注
 

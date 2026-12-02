@@ -29,13 +29,21 @@ public record WorkoutSession(
 
     /**
      * 结束会话。重复结束是幂等的（已结束则原样返回），避免前端重试导致 409。
+     *
+     * <p>**时长必须夹紧到 ≥ 0**：`started_at` 落库时是 `DATETIME`（无小数位），
+     * MySQL 会把 `15:15:27.677` 四舍五入成 `15:15:28` —— 比真实开始时间晚了最多 0.5 秒。
+     * 若用户"开完立刻结束"，读回来的 startedAt 就比 now() 还晚；
+     * `Duration.between` 得到 -38ms，而它的 `toSeconds()` 返回 **-1**（不是 0），
+     * 写进 `duration_sec INT UNSIGNED` 直接 out of range → 500。
+     * 这个坑在联调通知模块时被撞出来（见 usage-log 第 9 条）。
      */
     public WorkoutSession finish() {
         if (status != SessionStatus.ONGOING) {
             return this;
         }
         LocalDateTime end = LocalDateTime.now();
-        int seconds = (int) Duration.between(startedAt, end).toSeconds();
+        long delta = Duration.between(startedAt, end).toSeconds();
+        int seconds = (int) Math.max(0, delta);
         return new WorkoutSession(id, planDayId, memberId, startedAt, end, seconds, SessionStatus.FINISHED);
     }
 

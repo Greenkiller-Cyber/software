@@ -15,6 +15,7 @@
 | 6 | 2026-11-27 | 账号模块与 JWT 登录 | module-generator | 是（`@Transactional(readOnly=true)` 里写库） | 是（模板加约束说明） |
 | 7 | 2026-11-28 | 前端脚手架（4 个页面） | project-scaffold | 是（peer 冲突 / esbuild 临时目录 / 只监听 IPv6） | 是（补环境自检三条） |
 | 8 | 2026-12-01 | 训练计划模块 | module-generator | 是（Windows 保留端口段 / PowerShell 引号吃 JSON） | 是（README 排错清单） |
+| 9 | 2026-12-02 | 通知模块（会话结束 → 训练通知） | module-generator | 是（finish 接口从未被调用，DATETIME 取整导致负时长 500） | 是（领域层夹紧 + 回归测试 + 404 映射） |
 
 ---
 
@@ -173,6 +174,35 @@
   后端收到 `{phone:...}` 报"请求体格式错误"。改成写临时 `.json` 文件 + `--data-binary "@file"` 才稳定。
 - **为什么值得记**：两次"看起来是代码/配置问题"的故障，根因都在 Windows 与 PowerShell 的引号、端口规则上。
   先验证环境假设，再改代码。
+
+---
+## 2026-12-02　"结束训练"偶发 500：DATETIME 取整把时长算成了负数
+
+- **场景**：实现 notify 模块（会话结束 → 生成训练通知），联调时先开一个会话、立刻点结束，
+  接口返回 `{"code":50001,"message":"服务器内部错误"}`。同一个接口隔几秒再调就正常。
+- **误导性**：报错是 500，日志里是 `DataIntegrityViolationException: Out of range value for column 'duration_sec'`。
+  第一反应是"字段类型不对/值太大"，会去查 DDL 是不是该用 BIGINT，或者怀疑前端传了离谱的时间。
+- **真正原因**：`t_workout_session.started_at` 是 **`DATETIME`（0 位小数）**，MySQL 写入时**四舍五入**到整秒：
+  `15:15:27.677` 被存成 `15:15:28`。于是"刚开会话就结束"时，读回来的 `startedAt` 比 `now()` 还晚 0.3 秒，
+  `Duration.between(startedAt, now())` = **-380ms**，而 `Duration.toSeconds()` 对这种负值返回 **-1**（不是 0，
+  它把小数部分放进 nano 后整体向下取整）。`-1` 写进 `INT UNSIGNED` 直接越界。
+- **为什么之前一直没发现**：历史联调只测过"记录组次"，**从来没调用过 `/sessions/{id}/finish`** ——
+  接口存在、单测覆盖了会话状态机，但没人在真实数据库上跑过"立刻结束"这个时序。
+  是加通知模块（必须在 finish 之后取时长）才把它逼出来的。
+- **我的修正**：
+  1. 领域层夹紧：`int seconds = (int) Math.max(0, Duration.between(startedAt, end).toSeconds())`，
+     并在 `finish()` 上写明原因（时长不可能为负，属于领域不变量，不是"数据脏了"）；
+  2. 补回归测试 `WorkoutSessionTest.clampsNegativeDuration`：构造 `startedAt = now().plusSeconds(2)` 的会话，
+     断言落库时长是 0 而不是 -1；
+  3. 没有改 DDL 成 `DATETIME(3)` —— 那会牵动全库 19 张表的时间列口径，
+     而"夹紧到 0"本来就是对业务正确的表达（差 0.3 秒不该记成 1 秒）。
+- **顺带记一个**：`/api/v1/notifications//read`（前端拼出双斜杠）返回 500 而不是 404。
+  原因是 Spring 6.1 起静态资源缺失抛 `NoResourceFoundException`，被兜底 `Exception` 处理器接住。
+  已在 `GlobalExceptionHandler` 单独映射为 404 —— 调用方拼错地址不该由服务端背 500。
+- **为什么值得记**：这是"新功能暴露旧缺陷"的典型。**没被调用的接口等于没写**，
+  联调必须覆盖每个已发布端点的最短路径（open → set → finish），而不是只测"能存数据"。
+- **对 Skill 的改进**：`module-generator` 的验收清单加一条：
+  「新增消费者/依赖某状态时，先跑一遍该状态的**生产端点**的最小闭环，再写消费者」。
 
 ---
 ## 写作提醒

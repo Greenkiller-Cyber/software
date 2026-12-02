@@ -11,6 +11,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常处理：把异常统一转换为 {@code Result}，并映射到合适的 HTTP 状态。
@@ -66,6 +67,18 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Result<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
         return ResponseEntity.badRequest()
                 .body(Result.fail(ErrorCode.PARAM_INVALID, "参数 " + ex.getName() + " 取值非法"));
+    }
+
+    /**
+     * 访问了不存在的路径（例如拼错的 `/api/v1/notifications//read`）。
+     * Spring 6.1 起静态资源缺失抛 NoResourceFoundException，不单独处理会被兜底成 500 ——
+     * 明明是调用方拼错了地址，却让服务端背锅，还会污染错误率指标。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Result<Void>> handleNoResource(NoResourceFoundException ex) {
+        log.warn("路径不存在：{}", ex.getResourcePath());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(Result.fail(ErrorCode.NOT_FOUND, "接口不存在：" + ex.getResourcePath()));
     }
 
     @ExceptionHandler(Exception.class)
