@@ -1,0 +1,37 @@
+[Unit]
+Description=FitMate backend (Spring Boot)
+Documentation=https://github.com/Greenkiller-Cyber/software
+After=network.target mysql.service
+Wants=mysql.service
+
+[Service]
+Type=simple
+User=fitmate
+Group=fitmate
+WorkingDirectory=/opt/fitmate
+
+# 所有敏感配置放这里（权限 600，属主 fitmate），不进仓库
+EnvironmentFile=/etc/fitmate/env
+Environment=SPRING_PROFILES_ACTIVE=prod
+
+# 4 GB 单机：堆给 512 MB 足够，余量留给 MySQL 与系统缓存
+ExecStart=/usr/bin/java -Xms256m -Xmx512m -XX:+UseG1GC \
+          -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/opt/fitmate/logs \
+          -jar /opt/fitmate/app.jar
+SuccessExitStatus=143
+
+Restart=always
+RestartSec=5
+TimeoutStartSec=90
+
+# 最小权限：只允许写自己的目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/fitmate/logs
+
+StandardOutput=append:/opt/fitmate/logs/stdout.log
+StandardError=append:/opt/fitmate/logs/stderr.log
+
+[Install]
+WantedBy=multi-user.target

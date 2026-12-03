@@ -269,6 +269,89 @@ npm run preview # 预览 dist
 
 > 前端产物只上传 `dist/`，不在服务器装 Node（§6.6 资源规划：4 GB 内存不叠加 Node 构建）。
 
+## 部署到云服务器
+
+> 目标：一台 4 GB 内存的 Linux（Ubuntu 22.04 已验证流程）单机，Nginx 托管静态文件并把 `/api` 反代到 Spring Boot。
+> 全部脚本在 `deploy/` 与 `build-release.ps1`，**不需要在服务器装 Node**（前端本地构建好，只传 `dist/`）。
+
+### 1 服务器初始化（只做一次）
+
+```bash
+# 依赖：JDK 21 + MySQL 8 + Nginx
+sudo apt update && sudo apt install -y openjdk-21-jdk mysql-server nginx unzip
+
+# 专用账号与目录（不用 root 跑应用）
+sudo useradd -r -m -d /opt/fitmate -s /bin/bash fitmate || true
+sudo mkdir -p /opt/fitmate/{logs,backup} /etc/fitmate
+sudo chown -R fitmate:fitmate /opt/fitmate
+
+# 数据库与账号（密码换成自己的）
+sudo mysql -e "CREATE DATABASE IF NOT EXISTS fitmate DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+sudo mysql -e "CREATE USER IF NOT EXISTS 'fitmate'@'localhost' IDENTIFIED BY '__CHANGE_ME__';"
+sudo mysql -e "GRANT ALL ON fitmate.* TO 'fitmate'@'localhost'; FLUSH PRIVILEGES;"
+
+# 建表与演示数据（四个脚本按顺序执行，V3/V4 可跳过）
+cd /opt/fitmate
+for f in V1__init.sql V2__seed.sql V3__demo_history.sql V4__seed_template.sql; do
+  mysql -u fitmate -p fitmate < db/$f
+done
+```
+
+接着放两个系统文件（仓库里都有模板）：
+
+```bash
+sudo install -m 600 -o fitmate -g fitmate deploy/env.example /etc/fitmate/env
+sudo -u fitmate vi /etc/fitmate/env          # 把 __CHANGE_ME__ 换成 openssl rand 生成的值
+sudo install -m 644 deploy/fitmate-backend.service /etc/systemd/system/
+sudo install -m 644 deploy/nginx.conf /etc/nginx/conf.d/fitmate.conf
+sudo install -m 755 deploy/deploy.sh /opt/fitmate/deploy.sh
+sudo systemctl daemon-reload && sudo systemctl enable fitmate-backend nginx
+```
+
+> **`JWT_SECRET` 必须换掉**：默认值只用于本地开发，泄漏等于任何人都能伪造令牌（ADR-005）。
+
+### 2 每次发版（在 Windows 上一条命令）
+
+```powershell
+$env:FITMATE_HOST="1.2.3.4"; $env:FITMATE_USER="ubuntu"
+powershell -ExecutionPolicy Bypass -File .\deploy\push.ps1
+```
+
+`push.ps1` 做三件事：本地 `build-release.ps1` 打包 → `scp` 上传到 `/tmp/fitmate-release` → 远端 `sudo deploy.sh`。
+`deploy.sh` 会备份旧版本到 `/opt/fitmate/backup/<时间戳>`、替换文件、重启服务、探活 60 秒，**失败自动回滚**。
+
+> Windows 上直接双击/运行 `.ps1` 可能报"禁止运行脚本"：这是执行策略，用
+> `powershell -ExecutionPolicy Bypass -File <脚本>` 绕过，不要改全局策略。
+
+### 3 只打发布包（不上传）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-release.ps1          # 跑测试 + 打包
+powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
+```
+
+产物在 `03-源码/release/`（约 32 MB）：`app.jar`、`web/`（前端静态文件）、`db/`（四个 SQL）、`deploy/`（脚本模板）。
+
+### 4 上线后自检
+
+| 检查 | 命令 / 地址 | 期望 |
+|------|------------|------|
+| 服务状态 | `systemctl status fitmate-backend` | `active (running)` |
+| 进程健康 | `curl http://127.0.0.1:8080/actuator/health` | `{"status":"UP"}` |
+| 业务健康 | `curl http://127.0.0.1:8080/api/v1/health` | `code:0`，含 app/version |
+| 前端 | `curl -I http://<公网IP>/` | `200`，`text/html` |
+| SPA 回退 | `curl -I http://<公网IP>/plan` | `200`（不是 404） |
+| 接口联动 | 浏览器登录后看概览曲线 | 有数据 |
+
+### 5 排错
+
+| 现象 | 原因 | 处理 |
+|------|------|------|
+| `deploy.sh: $'\r': command not found` | 脚本被 Windows 的 CRLF 污染 | 仓库已用 `.gitattributes` 固定 `*.sh eol=lf`；服务器上可 `sed -i 's/\r$//' deploy.sh` |
+| 页面 502 | 后端没起来或端口不对 | `journalctl -u fitmate-backend -n 100 --no-pager`；确认 `SERVER_PORT` 与 Nginx `upstream` 一致 |
+| `/actuator/health` 返回 DOWN(503) 但业务正常 | RabbitMQ 探针在 MQ 未装时失败 | 已在 `application.yml` 关闭 `management.health.rabbit.enabled`（MQ 是可降级依赖） |
+| 上传后仍是旧页面 | 浏览器缓存了 `index.html` | Nginx 对 `/` 已设 `no-cache`；强刷 Ctrl+F5 |
+| `mysqld` 占满内存被 OOM | 4 GB 机器默认 buffer pool 偏大 | `innodb_buffer_pool_size=512M`（见 §6.6 资源规划） |
 ## 排错清单（实测踩过的坑）
 
 | 现象 | 原因 | 处理 |

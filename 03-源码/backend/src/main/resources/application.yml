@@ -48,7 +48,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
+  health:
+    # MQ 是**可降级**依赖（fitmate.mq.enabled=false 时根本不用它）。
+    # 不关掉这个探针的话，没装 RabbitMQ 的机器上 /actuator/health 会一直 DOWN（503），
+    # 部署脚本的探活会误判成"服务挂了"。可降级依赖不该让整体健康失败。
+    rabbit:
+      enabled: false
 
 # ---------------------------------------------------------------
 # 业务配置

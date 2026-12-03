@@ -1,0 +1,65 @@
+# 生产环境配置（spring.profiles.active=prod 时生效）
+#
+# 与 application.yml 的差异只在这几处，其余全部继承：
+#   1. 日志级别降为 INFO，关闭 MyBatis 的 SQL 打印（DEBUG + 全量 SQL 在生产会拖慢并泄露数据）
+#   2. 连接池按单机 4 GB 内存调到 20
+#   3. Outbox 轮询更快（500ms）：单机部署下用户对"统计是否更新"很敏感
+#   4. 健康检查不暴露细节（/actuator/health 只给 UP/DOWN）
+#
+# 所有敏感项都必须来自环境变量，本文件不含任何密钥。
+
+server:
+  port: ${SERVER_PORT:8080}
+  compression:
+    enabled: true
+    mime-types: application/json,text/html,text/css,application/javascript
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 100
+      min-spare: 10
+
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 3000
+      max-lifetime: 1800000
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+mybatis-plus:
+  configuration:
+    # 生产不打印 SQL：log-impl 换成 NoLoggingImpl
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+logging:
+  level:
+    root: WARN
+    com.fitmate: INFO
+  file:
+    # 默认写 /opt/fitmate/logs；Windows 上本地验证时用 LOG_FILE 覆盖
+    name: ${LOG_FILE:/opt/fitmate/logs/backend.log}
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 7
+      total-size-cap: 200MB
+
+management:
+  endpoint:
+    health:
+      show-details: never
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+fitmate:
+  mq:
+    # 单机部署先用进程内分发（ADR-006 / ADR-007），少一个故障点
+    enabled: ${MQ_ENABLED:false}
+  outbox:
+    poll-ms: ${OUTBOX_POLL_MS:500}
+    initial-delay-ms: ${OUTBOX_INITIAL_DELAY_MS:1000}

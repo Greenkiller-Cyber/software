@@ -46,3 +46,6 @@ obj/
 # ---- Office 临时文件 ----
 ~$*
 *.~lock.*
+
+# 发布包产物（由 build-release.ps1 生成）
+03-源码/release/

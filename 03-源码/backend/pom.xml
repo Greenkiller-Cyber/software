@@ -32,6 +32,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
+        <!-- 运维视角：/actuator/health 给探活与部署脚本用，/actuator/metrics 给演示截图用。
+             业务健康检查另有 /api/v1/health（带 app/version），两者不冲突。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>com.baomidou</groupId>

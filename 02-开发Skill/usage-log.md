@@ -16,6 +16,7 @@
 | 7 | 2026-11-28 | 前端脚手架（4 个页面） | project-scaffold | 是（peer 冲突 / esbuild 临时目录 / 只监听 IPv6） | 是（补环境自检三条） |
 | 8 | 2026-12-01 | 训练计划模块 | module-generator | 是（Windows 保留端口段 / PowerShell 引号吃 JSON） | 是（README 排错清单） |
 | 9 | 2026-12-02 | 通知模块（会话结束 → 训练通知） | module-generator | 是（finish 接口从未被调用，DATETIME 取整导致负时长 500） | 是（领域层夹紧 + 回归测试 + 404 映射） |
+| 10 | 2026-12-03 | 发布脚本与生产配置（prod profile / Nginx / systemd） | project-scaffold | 是（PS 5.1 无 BOM 解析中文崩 / 执行策略拦脚本 / MQ 探针拖垮健康检查） | 是（.ps1 带 BOM、Bypass 调用、关闭 rabbit 探针） |
 
 ---
 

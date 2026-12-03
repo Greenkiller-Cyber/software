@@ -1,0 +1,6 @@
+# 部署脚本在 Linux 上执行，必须保持 LF，否则 bash 会报 "$'\r': command not found"
+*.sh text eol=lf
+deploy/*.sh text eol=lf
+
+# Windows 脚本保持 CRLF
+*.ps1 text eol=crlf
