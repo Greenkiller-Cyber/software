@@ -5,7 +5,10 @@ import com.fitmate.coach.domain.AuthorizationStatus;
 import com.fitmate.coach.domain.Coach;
 import com.fitmate.coach.domain.CoachAuthorization;
 import com.fitmate.coach.domain.CoachAuthorizationRepository;
+import com.fitmate.coach.domain.AuthorizationQueryRepository;
+import com.fitmate.coach.domain.CoachOption;
 import com.fitmate.coach.domain.CoachRepository;
+import com.fitmate.coach.domain.MemberAuthorizationView;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,7 +40,8 @@ class AuthorizationServiceTest {
     void setUp() {
         authorizationRepository = new FakeAuthorizationRepository();
         coachRepository = new FakeCoachRepository();
-        service = new AuthorizationService(authorizationRepository, coachRepository);
+        service = new AuthorizationService(authorizationRepository,
+                new FakeAuthorizationQueryRepository(), coachRepository);
     }
 
     @Test
@@ -227,6 +231,11 @@ class AuthorizationServiceTest {
     }
 
     private static class FakeCoachRepository implements CoachRepository {
+        @Override
+        public List<CoachOption> listActive() {
+            return List.of();
+        }
+
         Optional<Coach> coach = Optional.empty();
 
         @Override
@@ -234,4 +243,15 @@ class AuthorizationServiceTest {
             return coach.filter(c -> c.coachId().equals(coachId));
         }
     }
+
+    /**
+     * 会员授权列表的假实现：本测试只验证写路径，列表返回空即可。
+     */
+    private static class FakeAuthorizationQueryRepository implements AuthorizationQueryRepository {
+        @Override
+        public List<MemberAuthorizationView> listByMember(Long memberId) {
+            return List.of();
+        }
+    }
 }
+

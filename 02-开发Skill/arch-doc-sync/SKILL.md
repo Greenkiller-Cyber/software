@@ -38,6 +38,8 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 ## 5 输出物
 
 - `structure.md`：当前代码的模块 / 分层 / 文件数清单
+- `md2docx.py`（`scripts/`）：把说明书排成 DOCX 以便导出 PDF 核对页数（任务书"40–70 页"硬指标）
+- `check-api-contract.py`（`scripts/`）：比对 Controller 注解与 `openapi.yaml` 的端点集合，差集非空即失败
 - 文档差异清单（新增 / 删除 / 改名）
 - 更新后的 §3.1、§3.5、§3.7、§5.2、§8.1
 
@@ -48,6 +50,8 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 - [ ] `docs/api/openapi.yaml` 与 §3.5 接口表一一对应
 - [ ] §8.1 追溯矩阵无失效行
 - [ ] 本次同步已写入 usage-log
+- [ ] 接口契约已比对：`python scripts/check-api-contract.py <源码包根> ../docs/api/openapi.yaml` → [OK]
+- [ ] 页数核对已跑：`python scripts/md2docx.py 01-架构设计文档/架构设计说明书.md 12 1.5` → 导出 PDF 数页，落在 40–70 区间
 
 ## 7 常见错误与反例
 

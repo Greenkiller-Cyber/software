@@ -4,6 +4,7 @@ import com.fitmate.coach.application.AuthorizationService;
 import com.fitmate.coach.application.CoachQueryService;
 import com.fitmate.coach.application.dto.CoachMemberVO;
 import com.fitmate.coach.application.dto.MemberSummaryVO;
+import com.fitmate.coach.application.dto.MyAuthorizationVO;
 import com.fitmate.coach.controller.dto.GrantAuthorizationRequest;
 import com.fitmate.coach.domain.AuthorizationScope;
 import com.fitmate.coach.domain.CoachAuthorization;
@@ -69,6 +70,18 @@ public class CoachController {
         requireMember(user);
         authorizationService.revoke(user.userId(), coachId);
         return Result.ok(null);
+    }
+
+    /**
+     * 会员查看自己给出的授权（含已收回与已过期）。
+     */
+    @GetMapping("/authorizations")
+    public Result<List<MyAuthorizationVO>> myAuthorizations() {
+        CurrentUser user = RequestContext.current();
+        requireMember(user);
+        return Result.ok(authorizationService.listMine(user.userId()).stream()
+                .map(MyAuthorizationVO::from)
+                .toList());
     }
 
     /**

@@ -24,8 +24,12 @@ const navItems = computed(() =>
     { to: '/dashboard', label: '训练概览', roles: ['MEMBER'], icon: 'chart' },
     { to: '/plan', label: '训练计划', roles: ['MEMBER'], icon: 'calendar' },
     { to: '/checkin', label: '今日打卡', roles: ['MEMBER'], icon: 'check' },
+    { to: '/weekly', label: '训练周报', roles: ['MEMBER'], icon: 'chart' },
+    { to: '/my-coaches', label: '我的教练', roles: ['MEMBER'], icon: 'users' },
     { to: '/exercises', label: '动作库', roles: ['MEMBER', 'COACH', 'ADMIN'], icon: 'list' },
     { to: '/coach', label: '我的学员', roles: ['COACH'], icon: 'users' },
+    { to: '/templates', label: '我的模板', roles: ['COACH', 'ADMIN'], icon: 'list' },
+    { to: '/admin', label: '管理后台', roles: ['ADMIN'], icon: 'check' },
     { to: '/notifications', label: '消息中心', roles: ['MEMBER', 'COACH', 'ADMIN'], icon: 'bell' },
   ].filter((item) => !auth.user || item.roles.includes(auth.user.role)),
 )

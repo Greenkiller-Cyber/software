@@ -60,15 +60,41 @@ const router = createRouter({
           component: () => import('@/views/CoachView.vue'),
           meta: { title: '我的学员', roles: ['COACH'] },
         },
+        {
+          path: 'weekly',
+          name: 'weekly',
+          component: () => import('@/views/WeeklyReportView.vue'),
+          meta: { title: '训练周报', roles: ['MEMBER'] },
+        },
+        {
+          path: 'my-coaches',
+          name: 'my-coaches',
+          component: () => import('@/views/MyCoachesView.vue'),
+          meta: { title: '我的教练', roles: ['MEMBER'] },
+        },
+        {
+          path: 'templates',
+          name: 'templates',
+          component: () => import('@/views/TemplatesView.vue'),
+          meta: { title: '我的模板', roles: ['COACH', 'ADMIN'] },
+        },
+        {
+          path: 'admin',
+          name: 'admin',
+          component: () => import('@/views/AdminView.vue'),
+          meta: { title: '管理后台', roles: ['ADMIN'] },
+        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
-/** 角色首页：教练登录后直接落在学员列表，会员落在概览 */
-function homeOf(role?: string): 'coach' | 'dashboard' {
-  return role === 'COACH' ? 'coach' : 'dashboard'
+/** 角色首页：每个角色落在自己真正能用的第一个页面，而不是统一的概览 */
+function homeOf(role?: string): 'coach' | 'dashboard' | 'admin' {
+  if (role === 'COACH') return 'coach'
+  if (role === 'ADMIN') return 'admin'
+  return 'dashboard'
 }
 
 router.beforeEach(async (to) => {

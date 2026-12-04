@@ -107,9 +107,39 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <!-- JDK 21 下 Mockito inline mock maker 需要显式允许动态加载 agent -->
-                    <argLine>-XX:+EnableDynamicAgentLoading -Dfile.encoding=UTF-8</argLine>
+                    <systemPropertyVariables>
+                        <file.encoding>UTF-8</file.encoding>
+                    </systemPropertyVariables>
                 </configuration>
+            </plugin>
+            <plugin>
+                <!-- 覆盖率证据：mvn test 后 target/site/jacoco/index.html。
+                     只统计 application + domain 两层 —— controller/infrastructure 靠端到端验证，
+                     把它们算进分母只会让数字虚低（MyBatis 映射代码没有单元价值）。 -->
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.12</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>com/fitmate/**/application/**</include>
+                                <include>com/fitmate/**/domain/**</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

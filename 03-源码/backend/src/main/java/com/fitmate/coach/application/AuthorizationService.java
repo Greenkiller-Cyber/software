@@ -1,20 +1,24 @@
 package com.fitmate.coach.application;
 
+import com.fitmate.coach.domain.AuthorizationQueryRepository;
 import com.fitmate.coach.domain.AuthorizationScope;
 import com.fitmate.coach.domain.AuthorizationStatus;
 import com.fitmate.coach.domain.Coach;
 import com.fitmate.coach.domain.CoachAuthorization;
 import com.fitmate.coach.domain.CoachAuthorizationRepository;
+import com.fitmate.coach.domain.CoachOption;
 import com.fitmate.coach.domain.CoachRepository;
+import com.fitmate.coach.domain.MemberAuthorizationView;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
- * 授权关系的写路径：授予、收回、校验。
+ * 授权关系的写路径：授予、收回、校验；以及会员视角的授权列表。
  *
  * <p>这是 C1（多角色权限）的核心。三条规则：
  * <ol>
@@ -35,11 +39,14 @@ public class AuthorizationService {
     static final int MAX_VALID_DAYS = 365;
 
     private final CoachAuthorizationRepository authorizationRepository;
+    private final AuthorizationQueryRepository authorizationQueryRepository;
     private final CoachRepository coachRepository;
 
     public AuthorizationService(CoachAuthorizationRepository authorizationRepository,
+                                AuthorizationQueryRepository authorizationQueryRepository,
                                 CoachRepository coachRepository) {
         this.authorizationRepository = authorizationRepository;
+        this.authorizationQueryRepository = authorizationQueryRepository;
         this.coachRepository = coachRepository;
     }
 
@@ -94,6 +101,25 @@ public class AuthorizationService {
         CoachAuthorization existing = authorizationRepository.findActivePair(memberId, coachId)
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "没有可收回的授权"));
         authorizationRepository.revoke(existing.id());
+    }
+
+    /**
+     * 会员看到的授权列表：包含已收回与已过期，`valid` 由服务端算好。
+     *
+     * <p>为什么保留历史行：会员需要知道"我曾授权给谁、什么时候收回的"，
+     * 只显示生效中的会让人以为记录丢了。
+     */
+    @Transactional(readOnly = true)
+    public List<MemberAuthorizationView> listMine(Long memberId) {
+        return authorizationQueryRepository.listByMember(memberId);
+    }
+
+    /**
+     * 可授权的教练列表（只含已通过资质审核的）。
+     */
+    @Transactional(readOnly = true)
+    public List<CoachOption> availableCoaches() {
+        return coachRepository.listActive();
     }
 
     /**

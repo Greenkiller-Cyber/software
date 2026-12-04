@@ -14,24 +14,32 @@
 │       │   │   ├── event/         # 事件分发（本地 / RabbitMQ 两种实现）
 │       │   │   ├── outbox/        # 本地消息表 + 中继器
 │       │   │   └── security/      # JWT、拦截器、手机号哈希/加密、BCrypt
-│       │   ├── account/           # 账号：登录、注册、当前用户
-│       │   ├── exercise/          # 动作库（四层完整落地）
-│       │   ├── execution/         # 训练执行：会话、组次、打卡写路径
-│       │   └── stats/             # 统计：幂等消费 → 日聚合 → 查询
+│       │   ├── account/           # ① 账号：登录、注册、当前用户、档案
+│       │   ├── exercise/          # ② 动作库（四层完整落地的样板模块）
+│       │   ├── plan/              # ③ 训练计划：生成 / 快照 / 放弃
+│       │   ├── execution/         # ④ 训练执行：会话、组次、打卡写路径
+│       │   ├── coach/             # ⑤ 教练服务：授权授予与收回、学员列表与摘要
+│       │   ├── stats/             # ⑥ 统计：幂等消费 → 日聚合 → 查询 → 周报
+│       │   ├── notify/            # ⑦ 通知：消息中心、会话结束通知、每日提醒
+│       │   └── admin/             # ⑧ 平台管理：审核工单、审核决策、运营看板
 │       ├── resources/
 │       │   ├── application.yml    # 配置，敏感项走环境变量
 │       │   └── db/
 │       │       ├── V1__init.sql        # 建表（与说明书 §4.2 数据字典 1:1）
 │       │       ├── V2__seed.sql        # 账号/动作/授权等基础演示数据
-│       │       └── V3__demo_history.sql # 30 天训练明细 + 回填日统计
-├── frontend/                      # Vue 3 + Vite：登录、概览、打卡、动作库
+│       │       ├── V3__demo_history.sql # 30 天训练明细 + 回填日统计
+│       │       ├── V4__seed_template.sql # 两套已上架模板
+│       │       └── V5__seed_pending_template.sql # 一条待审草稿（演示审核流用）
+├── frontend/                      # Vue 3 + Vite：11 个页面（会员 / 教练 / 管理员）
 │   ├── src/api/                   # axios 封装与接口函数
 │   ├── src/stores/                # Pinia（认证状态）
 │   ├── src/router/                # 路由与登录守卫
-│   ├── src/views/                 # 4 个页面
+│   ├── src/views/                 # 11 个页面（登录/概览/计划/打卡/动作库/消息/学员/周报/我的教练/我的模板/后台）
 │   └── src/components/            # ECharts 封装
+├── deploy/                        # 云服务器部署：nginx.conf、systemd 单元、deploy.sh、push.ps1、env.example
+├── build-release.ps1              # 一条命令打发布包（jar + dist + db + deploy）
 ├── docs/api/openapi.yaml          # 接口契约
-└── docker-compose.yml             # 一键起 MySQL / Redis / RabbitMQ
+└── docker-compose.yml             # 可选：本地起 MySQL（Redis/MQ 段为模板，本期未启用）
 ```
 
 ## 启动指南
@@ -55,8 +63,11 @@
 # 1. 准备环境变量（禁止把 .env 提交入库）
 cp .env.example .env
 
-# 2. 启动依赖服务（MySQL / Redis / MQ）
-docker compose up -d
+# 2. 启动数据库（Redis / RabbitMQ 本期不启用，无需安装）
+#    Windows：MySQL 装成服务后默认自启，检查一下即可
+sc query MySQL80            # 或 net start MySQL80
+#    可选：用容器起一个 MySQL（不装本机服务时）
+#    docker compose up -d mysql
 
 # 3. 建库与建表（首次）
 mysql -u root -p -e "CREATE DATABASE fitmate DEFAULT CHARSET utf8mb4;"
@@ -68,6 +79,8 @@ mysql -u root -p fitmate < backend/src/main/resources/db/V2__seed.sql
 mysql -u root -p fitmate < backend/src/main/resources/db/V3__demo_history.sql
 # 3.7 训练模板（计划模块需要已发布模板才能生成计划）
 mysql -u root -p fitmate < backend/src/main/resources/db/V4__seed_template.sql
+# 3.8 一条待审草稿（演示"提交审核 → 驳回 → 重提 → 通过"用）
+mysql -u root -p fitmate < backend/src/main/resources/db/V5__seed_pending_template.sql
 
 # 若中文被控制台代码页弄乱（报 Data too long / 乱码），改用 source + 显式字符集：
 #   mysql -u root -p fitmate --default-character-set=utf8mb4 -e "source <绝对路径>/V2__seed.sql"
@@ -80,20 +93,26 @@ mvn spring-boot:run
 # 5. 启动前端（另开一个终端）
 cd frontend
 npm install          # 首次
-npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
+npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080 见下方端口坑）
 ```
 
 > 环境变量（`application.yml` 中已给出默认值，可用同名环境变量覆盖）：
 > `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` / `SERVER_PORT`
 
+> **端口坑（实测）**：Windows 保留端口段 **8047–8146** 被系统占用，`8080` 起不来时会报
+> `Permission denied` 而不是"端口被占用"。本项目在本机一律用 **9080**：
+> `java -jar target/fitmate-backend-0.1.0-SNAPSHOT.jar --server.port=9080`，
+> 前端相应设置 `VITE_PROXY_TARGET=http://127.0.0.1:9080`（默认值是 8080，见 `vite.config.ts`）。
+> 另外前端 dev server 绑定的是 IPv6 回环，**用 `http://localhost:5173` 打开**，不要用 `127.0.0.1`。
+
 ### 3 验证
 
 | 项 | 地址 | 预期 |
 |----|------|------|
-| 后端健康检查 | `http://localhost:8080/api/v1/health` | `{"code":0,"data":{"status":"UP",...}}` |
+| 后端健康检查 | `http://localhost:9080/api/v1/health` | `{"code":0,"data":{"status":"UP",...}}` |
 | 登录 | `POST /api/v1/auth/login` | 返回 `token`（见下方测试账号） |
 | 当前用户 | `GET /api/v1/auth/me` | 需 `Authorization: Bearer <token>` |
-| 动作列表 | `http://localhost:8080/api/v1/exercises` | 需令牌，返回动作数组 |
+| 动作列表 | `http://localhost:9080/api/v1/exercises` | 需令牌，返回动作数组 |
 | 开始训练 | `POST /api/v1/sessions` | 需令牌；返回会话 ID 与 ONGOING |
 | 记录一组 | `POST /api/v1/sessions/{id}/sets` | 需 `clientToken`；重复提交返回 `duplicated=true` |
 | 容量曲线 | `GET /api/v1/stats/tonnage?from=&to=` | 返回每日容量与总组数 |
@@ -109,6 +128,15 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 未读数 | `GET /api/v1/notifications/unread-count` | 导航红点用 |
 | 标记已读 | `POST /api/v1/notifications/{id}/read` | 幂等；他人通知 404 |
 | 全部已读 | `POST /api/v1/notifications/read-all` | 返回实际更新条数 |
+| 我的授权列表 | `GET /api/v1/coach/authorizations` | 仅 MEMBER；含已收回/已过期，`valid` 服务端算 |
+| 教练名录 | `GET /api/v1/coaches` | 只列已通过资质审核（`ACTIVE`）的教练 |
+| 我的模板 | `GET /api/v1/templates/mine` | COACH 看自己 / ADMIN 看全部；`submittable` 由后端算 |
+| 提交审核 | `POST /api/v1/templates/{id}/submit` | COACH 本人或 ADMIN；重复提交 409 |
+| 待审队列 | `GET /api/v1/audits` | 仅 ADMIN；含模板摘要，避免前端逐个查 |
+| 审核决策 | `POST /api/v1/audits/{id}/decision` | `{pass, comment}`；驳回必填理由；重复处理 409 |
+| 运营看板 | `GET /api/v1/admin/overview` | 仅 ADMIN；8 个聚合指标，一次查询 |
+| 周报 | `GET /api/v1/reports/weekly/{weekStart}` | 归一到周一；已结束周读快照，本周实时 |
+| 健康检查 | `GET /actuator/health` | 只暴露 health/info/metrics；`/actuator/env` 为 404 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
@@ -117,26 +145,26 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 >
 > ```bash
 > # 1) 登录取令牌（jq 可用时）
-> TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/login \
+> TOKEN=$(curl -s -X POST localhost:9080/api/v1/auth/login \
 >   -H "Content-Type: application/json" \
 >   -d '{"phone":"13800000001","password":"fitmate123"}' | jq -r .data.token)
 >
 > # 2) 带令牌调用
-> curl -X POST localhost:8080/api/v1/sessions -H "Authorization: Bearer $TOKEN"
-> curl -X POST localhost:8080/api/v1/sessions/1/sets -H "Authorization: Bearer $TOKEN" \
+> curl -X POST localhost:9080/api/v1/sessions -H "Authorization: Bearer $TOKEN"
+> curl -X POST localhost:9080/api/v1/sessions/1/sets -H "Authorization: Bearer $TOKEN" \
 >      -H "Content-Type: application/json" \
 >      -d '{"exerciseId":1,"setIndex":1,"weightKg":100,"reps":8,"rpe":8,"clientToken":"demo-1"}'
 > ```
 >
 > Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
-### 4 已实现状态（2026-12-01，已在 MySQL 8.0.45 上实测）
+### 4 已实现状态（2026-12-03，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | 37 个用例通过（`mvn test`） |
+| 单元测试 | ✅ | **90 个用例 / 14 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 76.9%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -154,9 +182,16 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | 训练计划 | ✅ | 生成 4 周 × 3 练（12 天 / 44 个动作项）；重复生成 409；教练调用 403；放弃后可重建 |
 | 计划快照 | ✅ | `t_plan.snapshot_json` 存 3 天结构；模板改版不影响已生成计划 |
 | 教练授权（C1） | ✅ | 授予/收回/校验全通；收回后立即 403；SUMMARY 与 DETAIL 返回内容不同 |
-| 消息中心 | ✅ | 会话结束 → Outbox → 中继 → 生成通知；未读数 / 已读 / 幂等全通；**7/7 模块完成** |
-| 前端六页 | ✅ | 计划 / 教练端 / 消息中心三页新增；`npm run build` 通过（vue-tsc 无类型错误），产物 1.6 MB |
+| 消息中心 | ✅ | 会话结束 → Outbox → 中继 → 生成通知；未读数 / 已读 / 幂等全通；**8/8 模块完成** |
+| 前端 11 页 | ✅ | 新增周报 / 我的教练 / 我的模板 / 管理后台四页；`npm run build` 通过（vue-tsc 无类型错误），产物 1.9 MB |
 | 代理联调（新页） | ✅ | 经 5173 代理：当前计划 12 天 44 项、模板 2 套、教练学员 1 人、摘要 4 个点、通知 3 条、越权 403 |
+| 审核流（C2） | ✅ | 提交 200 建工单；重复提交 409；驳回缺理由 400；驳回后模板 `REJECTED` 且 `version=2`；重提后通过 → `PUBLISHED`；同工单再审 409 |
+| 审核越权 | ✅ | 会员提交 403、教练审核 403、会员看待审队列 403（提示按角色给出） |
+| 运营看板 | ✅ | 一次请求返回 8 个指标（会员 2 / 教练 1 / 待审 0 / 已上架 3 / 场次 17 / 组 108 / 容量 40960 / 通知 3） |
+| 周报（C4） | ✅ | 本周 `finalWeek=false` 实时算；上周 `finalWeek=true` 且落 `t_weekly_report`；补录后重读仍为旧快照；未来周 400 |
+| 会员授权列表 | ✅ | `/coach/authorizations` 返回 3 条（1 生效 + 2 历史），含 `coachName` 与 `valid`；`/coaches` 只列 ACTIVE 教练 |
+| 发布包与部署脚本 | ✅ | `build-release.ps1` 产出 31.6 MB（jar 29.6 MB + web + db + deploy）；`/actuator/health` UP，`/actuator/env` 404 |
+| 训练提醒（FR-25） | ✅ | 每日 19:00 给"有 ACTIVE 计划且今天没练"的会员发 REMINDER；当天已发则跳过（单测覆盖 4 条规则） |
 
 **教练授权实测记录（2026-12-01，后端 9080 + MySQL 8.0.45）**
 
@@ -240,6 +275,10 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 | `/plan` | 训练计划 | 周切换查看 4 周训练日与动作项；未生成时展示「生成计划」与可用模板；可放弃重来 |
 | `/coach` | 我的学员（教练） | 授权学员列表（范围/到期/近 7 天容量）+ 抽屉看摘要；SUMMARY 授权下只给合计 |
 | `/notifications` | 消息中心 | 未读优先列表、未读红点、单条/全部已读、只看未读筛选 |
+| `/weekly` | 训练周报（会员） | 可选周次（默认上周）；容量/天数/完成率/最佳训练日四卡 + 肌群分布条 + 规则生成的建议；本周标注"还会变" |
+| `/my-coaches` | 我的教练（会员） | 授权列表（含已收回/已过期）+ 授权表单（选教练/范围/有效期）+ 收回确认 |
+| `/templates` | 我的模板（教练/管理员） | 模板状态机一览；`submittable` 由后端给，为真才出现「提交审核」 |
+| `/admin` | 管理后台（管理员） | 6 个聚合指标 + 待审队列（通过/驳回，驳回强制填理由） |
 
 ### 实现要点
 
@@ -249,7 +288,7 @@ npm run dev          # http://localhost:5173，已配置 /api 代理到 8080
 - **401 统一处理**：axios 响应拦截器清令牌并跳登录，页面不用各写一遍。
 - **权限不在前端**：隐藏按钮只是体验，越权拦截在后端 application 层（ADR-005）。
 - **按角色分流**：路由 `meta.roles` 声明可访问角色；守卫在刷新后先 `loadMe()` 再判角色，
-  不匹配则送回角色首页（教练 → `/coach`，会员 → `/dashboard`）。导航项也按角色过滤。
+  不匹配则送回角色首页（教练 → `/coach`，管理员 → `/admin`，会员 → `/dashboard`）。导航项也按角色过滤。
 - **404 不等于出错**：`GET /plans/current` 在「还没有计划」时返回 404，
   请求带上 `silent: true`，由页面渲染空态，不弹全局错误提示。
 - **未读数不轮询**：只在路由切换时刷新，真实产品应换 SSE/WebSocket。
@@ -330,7 +369,7 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1          # 跑测�
 powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 ```
 
-产物在 `03-源码/release/`（约 32 MB）：`app.jar`、`web/`（前端静态文件）、`db/`（四个 SQL）、`deploy/`（脚本模板）。
+产物在 `03-源码/release/`（约 31.6 MB）：`app.jar`、`web/`（前端静态文件）、`db/`（五个 SQL：V1 建表 + V2~V5 种子）、`deploy/`（脚本模板）。
 
 ### 4 上线后自检
 
@@ -375,6 +414,6 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 
 - [ ] 无 `node_modules/`、`target/`、`dist/` 等构建产物入库
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
-- [ ] `docker compose up` 可一键起依赖
+- [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 14 个 ✅）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **90 个 / 14 个测试类** ✅）

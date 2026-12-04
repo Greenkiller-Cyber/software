@@ -1,30 +1,58 @@
 openapi: 3.0.3
 info:
-  title: 【项目名】API
+  title: FitMate 训练计划与执行管理 API
+  version: 1.0.0
   description: |
-    接口契约先行（contract-first）。新增接口先在此登记，再写实现。
-    任务书要求：覆盖 ≥80% 的对外接口。
-  version: 0.1.0
+    FitMate 后端接口契约（与代码 1:1，最后核对 2026-12-03）。
+
+    **统一约定**
+    - 除 `/api/v1/health`、`/api/v1/auth/login`、`/api/v1/auth/register` 外，全部接口需要
+      `Authorization: Bearer <token>`（HS256，2 小时有效）。
+    - 响应统一包一层 `Result`：`{code, message, data}`；`code = 0` 表示成功，其余为业务码。
+    - 错误采用「HTTP 状态 + 业务码」双轨，例如 `403 + 40301`。
+    - 越权一律返回 403，且**不区分**"对象不存在"与"无权限"，避免通过状态码探测资源存在性。
+
+    **角色**：`MEMBER` 会员 / `COACH` 教练 / `ADMIN` 管理员。角色不匹配时返回 403。
+
 servers:
   - url: http://localhost:8080
-    description: 本地开发环境
+    description: 本地开发（Windows 下建议 --server.port=9080，避开系统保留端口段）
+  - url: http://127.0.0.1:9080
+    description: 本地备用端口
+
+security:
+  - bearerAuth: []
 
 tags:
   - name: auth
-    description: 认证与授权
-  - name: 【模块一】
-    description: 【待填写】
+    description: 登录 / 注册 / 当前用户
+  - name: exercise
+    description: 动作库与训练模板
+  - name: plan
+    description: 训练计划
+  - name: execution
+    description: 训练执行与组次记录
+  - name: stats
+    description: 统计与周报
+  - name: coach
+    description: 教练服务与授权关系
+  - name: notify
+    description: 消息中心
+  - name: admin
+    description: 平台管理（审核与看板）
+  - name: ops
+    description: 健康检查
 
 paths:
-  # 示例（定稿前替换为真实接口）
   /api/v1/health:
     get:
-      tags: [system]
-      summary: 健康检查
       operationId: healthCheck
+      tags: [ops]
+      summary: 健康检查（无需令牌）
+      security: []
       responses:
-        "200":
-          description: 服务正常
+        '200':
+          description: 服务可用
           content:
             application/json:
               schema:
@@ -33,6 +61,463 @@ paths:
                   status:
                     type: string
                     example: UP
+
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: 手机号 + 密码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, password]
+              properties:
+                phone:
+                  type: string
+                  example: '13800000001'
+                password:
+                  type: string
+                  example: fitmate123
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: 注册（自动创建默认身体档案）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, password, nickname]
+              properties:
+                phone:
+                  type: string
+                password:
+                  type: string
+                nickname:
+                  type: string
+                role:
+                  type: string
+                  enum: [MEMBER, COACH]
+                  default: MEMBER
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/auth/me:
+    get:
+      operationId: currentUser
+      tags: [auth]
+      summary: 当前用户信息（含角色与档案）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/v1/exercises:
+    get:
+      operationId: listExercises
+      tags: [exercise]
+      summary: 动作库（可按肌群 / 器械筛选）
+      parameters:
+        - name: muscle
+          in: query
+          schema:
+            type: string
+            enum: [CHEST, BACK, LEGS, SHOULDER, ARMS, CORE]
+        - name: equipment
+          in: query
+          schema:
+            type: string
+            enum: [BARBELL, DUMBBELL, MACHINE, CABLE, BODYWEIGHT]
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+
+  /api/v1/exercises/{id}:
+    get:
+      operationId: getExercise
+      tags: [exercise]
+      summary: 动作详情
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/templates:
+    get:
+      operationId: listPublishedTemplates
+      tags: [exercise]
+      summary: 已发布模板列表（会员生成计划时可选）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+
+  /api/v1/templates/mine:
+    get:
+      operationId: listMyTemplates
+      tags: [exercise]
+      summary: 我的模板（教练看自己，管理员看全部）
+      description: |
+        `submittable` 由后端按状态计算（`DRAFT` / `REJECTED` 为真），前端不再维护一遍规则。
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/templates/{id}/submit:
+    post:
+      operationId: submitTemplateForAudit
+      tags: [exercise]
+      summary: 提交模板审核
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/plans:
+    post:
+      operationId: generatePlan
+      tags: [plan]
+      summary: 生成 4 周训练计划
+      description: |
+        按会员档案里的目标与可用器械选择分化骨架，从动作库取候选，落库时把结构写入 `snapshot_json`；
+        此后模板改版或下架都不影响这份计划。**接口不收请求体** —— 目标、每周天数、器械条件都来自档案，
+        避免同一份计划被两处参数覆盖。已有 ACTIVE 计划时返回 409；档案缺目标/器械时返回 400。
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/plans/current:
+    get:
+      operationId: getCurrentPlan
+      tags: [plan]
+      summary: 当前计划（训练日 + 动作项）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '404':
+          description: 还没有进行中的计划（前端按空态处理，不弹错误）
+
+  /api/v1/plans/{planId}/abandon:
+    post:
+      operationId: abandonPlan
+      tags: [plan]
+      summary: 放弃计划
+      description: 只有自己的 ACTIVE 计划可放弃；放弃后可重新生成（唯一索引不会冲突）。
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/sessions:
+    post:
+      operationId: startSession
+      tags: [execution]
+      summary: 开始一次训练会话
+      description: |
+        不传 planDayId 时按「当前计划的今天」自动定位；传了则校验该训练日属于当前用户的 ACTIVE 计划（否则 403）。
+        同一天重复开始会返回已存在的 IN_PROGRESS 会话（幂等），不会产生两条进行中记录。
+      parameters:
+        - name: planDayId
+          in: query
+          required: false
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/sessions/{sessionId}/sets:
+    post:
+      operationId: recordSet
+      tags: [execution]
+      summary: 记录一组（重量 × 次数 × RPE）
+      description: |
+        `clientToken` 是前端生成的 UUID，同一次点击的重试复用同一个值；
+        后端插入冲突时返回首次结果并标记 `duplicated=true`，不报错。
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exerciseId, clientToken]
+              properties:
+                exerciseId: {type: integer, format: int64}
+                setIndex: {type: integer}
+                weightKg: {type: number, format: double}
+                reps: {type: integer}
+                rpe:
+                  type: number
+                  format: double
+                  minimum: 1
+                  maximum: 10
+                clientToken: {type: string}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/sessions/{sessionId}/finish:
+    post:
+      operationId: finishSession
+      tags: [execution]
+      summary: 结束会话（发事件 → 日聚合 + 站内信）
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/stats/tonnage:
+    get:
+      operationId: getTonnageTrend
+      tags: [stats]
+      summary: 容量趋势（按天返回区间内的点）
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          schema: {type: string, format: date}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+
+  /api/v1/reports/weekly/{weekStart}:
+    get:
+      operationId: getWeeklyReport
+      tags: [stats]
+      summary: 周报
+      description: |
+        `weekStart` 会归一到所在周的周一；未来周次返回 400。
+        已结束的周首次访问生成快照并落 `t_weekly_report`，之后再访问读快照（补录不改写历史结论）；
+        本周实时计算并返回 `finalWeek=false`。
+      parameters:
+        - name: weekStart
+          in: path
+          required: true
+          schema: {type: string, format: date}
+          example: '2026-11-23'
+      responses:
+        '200':
+          description: 周报（含 `advice[]`，由训练天数 / 容量环比 / 缺练肌群 / 计划完成率四条规则生成）
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+
+  /api/v1/coach/authorizations:
+    post:
+      operationId: grantAuthorization
+      tags: [coach]
+      summary: 会员授权给教练
+      description: 默认 SUMMARY（最小可见）、90 天；同一教练已有生效授权时返回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coachId]
+              properties:
+                coachId: {type: integer, format: int64}
+                scope:
+                  type: string
+                  enum: [SUMMARY, DETAIL]
+                  default: SUMMARY
+                validDays:
+                  type: integer
+                  minimum: 1
+                  maximum: 365
+                  default: 90
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    get:
+      operationId: listMyAuthorizations
+      tags: [coach]
+      summary: 我的授权列表（含已收回 / 已过期）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/coach/authorizations/{coachId}:
+    delete:
+      operationId: revokeAuthorization
+      tags: [coach]
+      summary: 收回授权（立即失效，判定不缓存）
+      parameters:
+        - name: coachId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/coach/members:
+    get:
+      operationId: listMyMembers
+      tags: [coach]
+      summary: 教练的学员列表（近 7 天容量）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/coach/members/{memberId}/summary:
+    get:
+      operationId: getMemberSummary
+      tags: [coach]
+      summary: 学员摘要
+      description: 未授权 / 已过期 / 已收回统一 403；`SUMMARY` 授权下 `points` 为 null（后端裁剪，不是前端隐藏）。
+      parameters:
+        - name: memberId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/coaches:
+    get:
+      operationId: listCoachOptions
+      tags: [coach]
+      summary: 教练名录（只含已通过资质审核的）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+
+  /api/v1/notifications:
+    get:
+      operationId: listNotifications
+      tags: [notify]
+      summary: 我的通知（未读优先）
+      parameters:
+        - name: unreadOnly
+          in: query
+          schema: {type: boolean, default: false}
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+
+  /api/v1/notifications/unread-count:
+    get:
+      operationId: getUnreadCount
+      tags: [notify]
+      summary: 未读数
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+
+  /api/v1/notifications/{id}/read:
+    post:
+      operationId: markNotificationRead
+      tags: [notify]
+      summary: 标记单条已读（幂等）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/notifications/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      tags: [notify]
+      summary: 全部标记已读
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+
+  /api/v1/audits:
+    get:
+      operationId: listAuditQueue
+      tags: [admin]
+      summary: 待审队列（含对象摘要）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/audits/{id}/decision:
+    post:
+      operationId: decideAudit
+      tags: [admin]
+      summary: 审核决策
+      description: |
+        条件更新 `WHERE status='PENDING'`，命中 0 行说明已被处理 → 409。
+        通过：模板置 `PUBLISHED` 并写 `published_at`；
+        驳回：模板置 `REJECTED` 且 `version + 1`，理由必填（≤500 字）。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pass]
+              properties:
+                pass: {type: boolean}
+                comment: {type: string, maxLength: 500}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/admin/overview:
+    get:
+      operationId: getAdminOverview
+      tags: [admin]
+      summary: 运营看板（聚合指标，不含任何用户明细）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 
 components:
   securitySchemes:
@@ -45,18 +530,20 @@ components:
     Result:
       type: object
       description: 统一响应包装
+      required: [code, message]
       properties:
         code:
           type: integer
           example: 0
         message:
           type: string
-          example: ok
+          example: 成功
         data:
           nullable: true
 
     PageResult:
       type: object
+      description: 分页结构（当前接口最多返回 100 条，未引入分页参数）
       properties:
         total:
           type: integer
@@ -70,5 +557,34 @@ components:
           items:
             type: object
 
-security:
-  - bearerAuth: []
+  responses:
+    Ok:
+      description: 成功（`code = 0`）
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Result'}
+    BadRequest:
+      description: 参数非法（400 + 业务码）
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Result'}
+    Unauthorized:
+      description: 未认证或令牌无效（401）
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Result'}
+    Forbidden:
+      description: 无权限（403）；不区分“不存在”与“无权”，避免探测
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Result'}
+    NotFound:
+      description: 不存在（404）
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Result'}
+    Conflict:
+      description: 状态冲突（409），如重复提交、已有进行中计划、工单已处理
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Result'}

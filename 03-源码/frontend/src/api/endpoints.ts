@@ -1,7 +1,14 @@
 import http from '@/api/client'
 import type {
+  AdminOverviewVO,
+  AuditQueueItemVO,
+  AuditTaskVO,
   AuthResult,
   CoachMemberVO,
+  CoachOptionVO,
+  MyAuthorizationVO,
+  TemplateBriefVO,
+  WeeklyReportVO,
   Exercise,
   MeInfo,
   MemberSummaryVO,
@@ -105,4 +112,50 @@ export function fetchCoachMembers() {
 
 export function fetchMemberSummary(memberId: number) {
   return http.get<never, MemberSummaryVO>(`/v1/coach/members/${memberId}/summary`)
+}
+
+// ---------------------------------------------------------------- 会员：我的教练
+
+export function fetchMyAuthorizations() {
+  return http.get<never, MyAuthorizationVO[]>('/v1/coach/authorizations')
+}
+
+export function fetchCoaches() {
+  return http.get<never, CoachOptionVO[]>('/v1/coaches')
+}
+
+export function grantAuthorization(coachId: number, scope: 'SUMMARY' | 'DETAIL', validDays: number) {
+  return http.post<never, { id: number }>('/v1/coach/authorizations', { coachId, scope, validDays })
+}
+
+export function revokeAuthorization(coachId: number) {
+  return http.delete<never, null>(`/v1/coach/authorizations/${coachId}`)
+}
+
+// ---------------------------------------------------------------- 模板与审核
+
+export function fetchMyTemplates() {
+  return http.get<never, TemplateBriefVO[]>('/v1/templates/mine')
+}
+
+export function submitTemplate(id: number) {
+  return http.post<never, AuditTaskVO>(`/v1/templates/${id}/submit`)
+}
+
+export function fetchAuditQueue() {
+  return http.get<never, AuditQueueItemVO[]>('/v1/audits')
+}
+
+export function decideAudit(id: number, pass: boolean, comment: string) {
+  return http.post<never, AuditTaskVO>(`/v1/audits/${id}/decision`, { pass, comment })
+}
+
+export function fetchAdminOverview() {
+  return http.get<never, AdminOverviewVO>('/v1/admin/overview')
+}
+
+// ---------------------------------------------------------------- 周报
+
+export function fetchWeeklyReport(weekStart: string) {
+  return http.get<never, WeeklyReportVO>(`/v1/reports/weekly/${weekStart}`)
 }

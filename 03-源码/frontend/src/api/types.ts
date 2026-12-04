@@ -151,3 +151,98 @@ export interface MemberSummaryVO {
   trainedDays: number
   points: TonnagePoint[] | null
 }
+// ---------------------------------------------------------------- 授权 / 审核 / 周报
+
+/** 会员给出的授权，与 MyAuthorizationVO 对应 */
+export interface MyAuthorizationVO {
+  id: number
+  coachId: number
+  coachName: string
+  scope: 'SUMMARY' | 'DETAIL'
+  expireAt: string
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED'
+  valid: boolean
+}
+
+/** 可授权教练，与 CoachOptionVO 对应 */
+export interface CoachOptionVO {
+  coachId: number
+  realName: string
+  years: number
+  intro: string | null
+}
+
+/** 我的模板，与 TemplateBriefVO 对应 */
+export interface TemplateBriefVO {
+  id: number
+  name: string
+  goal: string
+  daysPerWeek: number
+  status: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'PUBLISHED' | 'OFFLINE'
+  version: number
+  submittable: boolean
+}
+
+/** 待审队列项，与 AuditQueueItemVO 对应 */
+export interface AuditQueueItemVO {
+  taskId: number
+  targetType: string
+  targetId: number
+  title: string
+  subtitle: string
+  version: number | null
+  submittedAt: string
+  status: string
+  comment: string | null
+  decidedAt: string | null
+}
+
+/** 审核结果，与 AuditTaskVO 对应 */
+export interface AuditTaskVO {
+  id: number
+  targetType: string
+  targetId: number
+  status: 'PENDING' | 'APPROVED' | 'REJECTED'
+  submittedAt: string
+  comment: string | null
+  decidedAt: string | null
+}
+
+/** 运营看板，与 AdminOverviewVO 对应 */
+export interface AdminOverviewVO {
+  memberCount: number
+  coachCount: number
+  pendingAuditCount: number
+  publishedTemplates: number
+  totalSessions: number
+  totalSets: number
+  totalTonnage: number
+  notificationCount: number
+}
+
+/** 肌群占比，与 MuscleShare 对应 */
+export interface MuscleShare {
+  muscle: string
+  tonnage: number
+  sets: number
+}
+
+/** 周报，与 WeeklyReportVO 对应 */
+export interface WeeklyReportVO {
+  weekStart: string
+  weekEnd: string
+  totalTonnage: number
+  totalSets: number
+  trainingDays: number
+  bestDate: string | null
+  bestTonnage: number
+  plannedDays: number
+  doneDays: number
+  completionRate: number | null
+  prevTonnage: number
+  tonnageDelta: number
+  muscles: MuscleShare[]
+  advice: string[]
+  finalWeek: boolean
+  generatedAt: string
+}

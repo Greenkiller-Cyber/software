@@ -8,7 +8,7 @@
 |-------|------------|---------|------|
 | [`project-scaffold`](project-scaffold/SKILL.md) | 新环境一键还原项目结构与规范 | `scripts/init-project.py` | 骨架完成 |
 | [`module-generator`](module-generator/SKILL.md) | 新增业务模块时不破坏分层 | `scripts/check-layering.py`、`templates/` | 脚本可用 |
-| [`arch-doc-sync`](arch-doc-sync/SKILL.md) | 代码改了文档没改 → 文档与实现脱节 | `scripts/scan-structure.py` | 脚本可用 |
+| [`arch-doc-sync`](arch-doc-sync/SKILL.md) | 代码改了文档没改 → 文档与实现脱节 | `scripts/scan-structure.py`、`scripts/md2docx.py`（页数核对）、`scripts/check-api-contract.py`（端点比对） | 脚本可用 |
 | `test-and-quality`（加分） | 单测生成与覆盖率门禁 | — | 未开始 |
 | `deploy`（加分） | 构建镜像与部署脚本 | — | 未开始 |
 

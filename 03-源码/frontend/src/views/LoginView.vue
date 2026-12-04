@@ -33,7 +33,7 @@ async function handleSubmit() {
     const result = await auth.login(form.phone, form.password)
     ElMessage.success(`欢迎回来，${result.nickname}`)
     // 按角色落首页：教练没有会员的计划/打卡数据，落在概览只会看到一堆 403
-    const fallback = result.role === 'COACH' ? '/coach' : '/dashboard'
+    const fallback = result.role === 'COACH' ? '/coach' : result.role === 'ADMIN' ? '/admin' : '/dashboard'
     const redirect = (route.query.redirect as string | undefined) ?? fallback
     await router.replace(redirect)
   } catch {
