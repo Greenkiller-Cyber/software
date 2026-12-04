@@ -68,4 +68,16 @@ public interface TemplateReviewMapper {
                AND deleted = 0
             """)
     int bumpVersion(@Param("templateId") Long templateId);
+
+    /**
+     * 下架：条件里带 `status = 'PUBLISHED'`，影响行数为 0 就说明状态已经变了（并发下架 / 本来就是草稿）。
+     */
+    @Update("""
+            UPDATE t_template
+               SET status = 'OFFLINE'
+             WHERE id = #{templateId}
+               AND status = 'PUBLISHED'
+               AND deleted = 0
+            """)
+    int offline(@Param("templateId") Long templateId);
 }

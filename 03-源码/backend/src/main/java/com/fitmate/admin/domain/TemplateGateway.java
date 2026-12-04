@@ -32,4 +32,11 @@ public interface TemplateGateway {
 
     /** 版本号 +1（驳回后重提用，模板内容已改，旧审核结论失效）。 */
     void bumpVersion(Long templateId);
+
+    /**
+     * 下架：把 `PUBLISHED` 改成 `OFFLINE`。
+     *
+     * @return 是否真的改了一行（已经不是 PUBLISHED 时为 false，调用方据此返回 409）
+     */
+    boolean offline(Long templateId);
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchMyTemplates, submitTemplate } from '@/api/endpoints'
+import { fetchMyTemplates, offlineTemplate, submitTemplate } from '@/api/endpoints'
 import type { TemplateBriefVO } from '@/api/types'
 
 /**
@@ -36,6 +36,22 @@ async function load() {
     list.value = await fetchMyTemplates()
   } finally {
     loading.value = false
+  }
+}
+
+async function takeOffline(row: TemplateBriefVO) {
+  await ElMessageBox.confirm(
+    `下架后「${row.name}」不再出现在模板市场，已生成的历史计划不受影响（计划里存的是快照）。确定下架？`,
+    '下架模板',
+    { type: 'warning', confirmButtonText: '下架', cancelButtonText: '取消' },
+  )
+  busyId.value = row.id
+  try {
+    await offlineTemplate(row.id)
+    ElMessage.success('已下架')
+    await load()
+  } finally {
+    busyId.value = null
   }
 }
 
@@ -89,7 +105,7 @@ onMounted(load)
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="150">
           <template #default="{ row }">
             <el-button
               v-if="row.submittable"
@@ -99,6 +115,15 @@ onMounted(load)
               @click="submit(row)"
             >
               提交审核
+            </el-button>
+            <el-button
+              v-else-if="row.status === 'PUBLISHED'"
+              link
+              type="warning"
+              :loading="busyId === row.id"
+              @click="takeOffline(row)"
+            >
+              下架
             </el-button>
             <span v-else class="muted">不可提交</span>
           </template>
@@ -111,12 +136,14 @@ onMounted(load)
       <p>
         <el-tag size="small" type="info">DRAFT</el-tag> →
         <el-tag size="small" type="warning">PENDING</el-tag> →
-        <el-tag size="small" type="success">PUBLISHED</el-tag> /
+        <el-tag size="small" type="success">PUBLISHED</el-tag>
+        <span class="muted">（已上架可下架 → </span><el-tag size="small" type="info">OFFLINE</el-tag><span class="muted">）</span> /
         <el-tag size="small" type="danger">REJECTED</el-tag> →
         修改后重新提交（<code>version + 1</code>）
       </p>
       <p class="muted">
         「驳回后版本 +1」不是装饰：版本号不同才能区分"这次审核结论针对的是哪一版内容"。
+        下架只改状态、不删数据 —— 历史计划里存的是生成时的快照，所以下架不会把老计划练废。
       </p>
     </el-card>
   </div>

@@ -142,6 +142,11 @@ export function submitTemplate(id: number) {
   return http.post<never, AuditTaskVO>(`/v1/templates/${id}/submit`)
 }
 
+/** 下架已上架的模板：管理员可下架任意模板，教练只能下架自己的。 */
+export function offlineTemplate(id: number) {
+  return http.post<never, TemplateBriefVO>(`/v1/templates/${id}/offline`)
+}
+
 export function fetchAuditQueue() {
   return http.get<never, AuditQueueItemVO[]>('/v1/audits')
 }

@@ -165,6 +165,27 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Ok'}
 
+  /api/v1/templates/{id}/offline:
+    post:
+      operationId: offlineTemplate
+      tags: [exercise]
+      summary: 下架已上架的模板
+      description: |
+        只改状态（PUBLISHED → OFFLINE），不删数据；已生成的历史计划存的是生成时的快照，不受影响。
+        管理员可下架任意模板，教练只能下架自己创建的（越权统一 403，不区分"不存在/无权"）。
+        条件更新 WHERE status='PUBLISHED'：已下架或非上架状态再调一次返回 409。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/templates/mine:
     get:
       operationId: listMyTemplates

@@ -10,6 +10,10 @@ import com.fitmate.admin.domain.TemplateBrief;
 import com.fitmate.admin.domain.TemplateGateway;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
+import com.fitmate.common.outbox.OutboxMessage;
+import com.fitmate.common.outbox.OutboxRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,14 +41,18 @@ class AuditServiceTest {
 
     private FakeAuditTaskRepository taskRepository;
     private FakeTemplateGateway templateGateway;
+    private FakeOutboxRepository outboxRepository;
     private AuditService service;
 
     @BeforeEach
     void setUp() {
         taskRepository = new FakeAuditTaskRepository();
         templateGateway = new FakeTemplateGateway();
+        outboxRepository = new FakeOutboxRepository();
         service = new AuditService(taskRepository, templateGateway, () -> new AdminOverview(
-                1, 1, 0, 0, 0, 0, BigDecimal.ZERO, 0));
+                1, 1, 0, 0, 0, 0, BigDecimal.ZERO, 0),
+                outboxRepository,
+                new ObjectMapper().registerModule(new JavaTimeModule()));
     }
 
     @Test
@@ -153,6 +161,101 @@ class AuditServiceTest {
 
         BizException ex = assertThrows(BizException.class,
                 () -> service.decide(task.id(), 2L, true, "我也通过"));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("通过后往 Outbox 发一条审核结果事件（作者能看到通知）")
+    void approvePublishesAuditEvent() {
+        templateGateway.put(new TemplateBrief(20L, 5L, "DRAFT", 1, "待审", "TONE", 3));
+        AuditTask task = service.submitTemplate(20L, 5L, "COACH");
+
+        service.decide(task.id(), 1L, true, "通过");
+
+        assertEquals(1, outboxRepository.messages.size(), "一次决策只该产生一条事件");
+        OutboxMessage message = outboxRepository.messages.get(0);
+        assertEquals("notify.audit.result", message.eventType());
+        assertTrue(message.payload().contains("\"ownerId\":5"), "载荷里必须带作者，否则通知发不出去");
+        assertTrue(message.payload().contains("\"approved\":true"));
+    }
+
+    @Test
+    @DisplayName("驳回后的事件带上理由（作者据此知道改什么）")
+    void rejectEventCarriesComment() {
+        templateGateway.put(new TemplateBrief(21L, 5L, "DRAFT", 1, "待审", "TONE", 3));
+        AuditTask task = service.submitTemplate(21L, 5L, "COACH");
+
+        service.decide(task.id(), 1L, false, "动作顺序不合理");
+
+        assertEquals(1, outboxRepository.messages.size());
+        assertTrue(outboxRepository.messages.get(0).payload().contains("动作顺序不合理"));
+    }
+
+    @Test
+    @DisplayName("参数校验失败时不发事件（不能通知一条没发生的结果）")
+    void failedDecisionPublishesNothing() {
+        templateGateway.put(new TemplateBrief(22L, 5L, "DRAFT", 1, "待审", "TONE", 3));
+        AuditTask task = service.submitTemplate(22L, 5L, "COACH");
+
+        assertThrows(BizException.class, () -> service.decide(task.id(), 1L, false, " "));
+
+        assertEquals(0, outboxRepository.messages.size());
+    }
+
+    @Test
+    @DisplayName("管理员下架已上架模板：状态转 OFFLINE")
+    void adminCanOfflinePublishedTemplate() {
+        templateGateway.put(new TemplateBrief(30L, 5L, "PUBLISHED", 2, "已上架", "TONE", 3));
+
+        var vo = service.offlineTemplate(30L, 1L, "ADMIN");
+
+        assertEquals("OFFLINE", vo.status());
+        assertEquals("OFFLINE", templateGateway.statusOf(30L));
+    }
+
+    @Test
+    @DisplayName("教练下架自己的上架模板：允许")
+    void ownerCoachCanOfflineOwnTemplate() {
+        templateGateway.put(new TemplateBrief(31L, 5L, "PUBLISHED", 1, "我的", "TONE", 3));
+
+        service.offlineTemplate(31L, 5L, "COACH");
+
+        assertEquals("OFFLINE", templateGateway.statusOf(31L));
+    }
+
+    @Test
+    @DisplayName("下架别人的模板：403")
+    void offlineOthersTemplateForbidden() {
+        templateGateway.put(new TemplateBrief(32L, 5L, "PUBLISHED", 1, "别人的", "TONE", 3));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.offlineTemplate(32L, 9L, "COACH"));
+
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        assertEquals("PUBLISHED", templateGateway.statusOf(32L), "越权下架不能改状态");
+    }
+
+    @Test
+    @DisplayName("草稿不可下架：409（只有 PUBLISHED 能下架）")
+    void offlineDraftConflicts() {
+        templateGateway.put(new TemplateBrief(33L, 5L, "DRAFT", 1, "草稿", "TONE", 3));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.offlineTemplate(33L, 5L, "COACH"));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+        assertTrue(ex.getMessage().contains("DRAFT"), "提示里应带上当前状态");
+    }
+
+    @Test
+    @DisplayName("重复下架：第二次 409（条件更新命中 0 行）")
+    void offlineTwiceConflicts() {
+        templateGateway.put(new TemplateBrief(34L, 5L, "PUBLISHED", 1, "已上架", "TONE", 3));
+        service.offlineTemplate(34L, 1L, "ADMIN");
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.offlineTemplate(34L, 1L, "ADMIN"));
 
         assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
     }
@@ -279,6 +382,41 @@ class AuditServiceTest {
             TemplateBrief old = templates.get(templateId);
             templates.put(templateId, new TemplateBrief(old.id(), old.ownerId(), old.status(),
                     old.version() + 1, old.name(), old.goal(), old.daysPerWeek()));
+        }
+
+        @Override
+        public boolean offline(Long templateId) {
+            TemplateBrief old = templates.get(templateId);
+            if (old == null || !"PUBLISHED".equals(old.status())) {
+                return false;
+            }
+            templates.put(templateId, new TemplateBrief(old.id(), old.ownerId(), "OFFLINE",
+                    old.version(), old.name(), old.goal(), old.daysPerWeek()));
+            return true;
+        }
+    }
+
+    /** 记录写进 Outbox 的事件：验证"决策一定伴随事件"，不必真的连数据库。 */
+    private static class FakeOutboxRepository implements OutboxRepository {
+
+        private final List<OutboxMessage> messages = new ArrayList<>();
+
+        @Override
+        public void save(OutboxMessage message) {
+            messages.add(message);
+        }
+
+        @Override
+        public List<OutboxMessage> findPending(int limit) {
+            return List.of();
+        }
+
+        @Override
+        public void markSent(Long id) {
+        }
+
+        @Override
+        public void markFailed(Long id, String reason) {
         }
     }
 

@@ -59,4 +59,9 @@ public class TemplateGatewayImpl implements TemplateGateway {
     public void bumpVersion(Long templateId) {
         mapper.bumpVersion(templateId);
     }
+
+    @Override
+    public boolean offline(Long templateId) {
+        return mapper.offline(templateId) > 0;
+    }
 }

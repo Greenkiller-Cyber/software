@@ -9,10 +9,15 @@ import com.fitmate.admin.domain.AuditStatus;
 import com.fitmate.admin.domain.AuditTask;
 import com.fitmate.admin.domain.AuditTaskRepository;
 import com.fitmate.admin.domain.AuditTargetType;
+import com.fitmate.admin.domain.TemplateAuditedEvent;
 import com.fitmate.admin.domain.TemplateBrief;
 import com.fitmate.admin.domain.TemplateGateway;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
+import com.fitmate.common.outbox.OutboxMessage;
+import com.fitmate.common.outbox.OutboxRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,13 +44,19 @@ public class AuditService {
     private final AuditTaskRepository auditTaskRepository;
     private final TemplateGateway templateGateway;
     private final AdminOverviewRepository adminOverviewRepository;
+    private final OutboxRepository outboxRepository;
+    private final ObjectMapper objectMapper;
 
     public AuditService(AuditTaskRepository auditTaskRepository,
                         TemplateGateway templateGateway,
-                        AdminOverviewRepository adminOverviewRepository) {
+                        AdminOverviewRepository adminOverviewRepository,
+                        OutboxRepository outboxRepository,
+                        ObjectMapper objectMapper) {
         this.auditTaskRepository = auditTaskRepository;
         this.templateGateway = templateGateway;
         this.adminOverviewRepository = adminOverviewRepository;
+        this.outboxRepository = outboxRepository;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -158,14 +169,72 @@ public class AuditService {
             throw new BizException(ErrorCode.CONFLICT, "该工单已被处理，请刷新");
         }
 
+        AuditTask decided = task.decide(approved, adminId,
+                trimmed.isEmpty() ? null : trimmed, LocalDateTime.now());
+
         if (task.targetType() == AuditTargetType.TEMPLATE) {
             templateGateway.applyDecision(task.targetId(), approved);
             if (!approved) {
                 // 驳回意味着内容要改：版本 +1，旧审核结论不再代表当前内容
                 templateGateway.bumpVersion(task.targetId());
             }
+            publishAudited(decided);
         }
-        return task.decide(approved, adminId, trimmed.isEmpty() ? null : trimmed, LocalDateTime.now());
+        return decided;
+    }
+
+    /**
+     * 审核结果发事件（`notify.audit.result`），与决策同一事务落 Outbox。
+     *
+     * <p>不直接写通知：通知多一次插入，失败会把决策一起回滚 ——
+     * 管理员点了通过却报错，是最难解释的失败（见 {@link TemplateAuditedEvent}）。
+     * 模板不存在时拿不到作者，就不发通知（审核对象被删属于异常路径，不阻塞决策）。
+     */
+    private void publishAudited(AuditTask decided) {
+        Long ownerId = templateGateway.find(decided.targetId())
+                .map(TemplateBrief::ownerId)
+                .orElse(null);
+        TemplateAuditedEvent event = TemplateAuditedEvent.of(decided, ownerId, decided.comment());
+        try {
+            outboxRepository.save(OutboxMessage.newPending(event.type(),
+                    objectMapper.writeValueAsString(event)));
+        } catch (JsonProcessingException e) {
+            // 事件序列化失败不能让已经落库的审核决定回滚：记日志，宁可少一条通知
+            throw new IllegalStateException("审核结果事件序列化失败，已回滚决策", e);
+        }
+    }
+
+    /**
+     * 下架模板（`PUBLISHED → OFFLINE`）。
+     *
+     * <p>规则：管理员可下架任意已上架模板，教练只能下架**自己**的；条件更新只认 `PUBLISHED`，
+     * 所以「已下架 / 待审核 / 已驳回」再点一次会得到 409，而不是把状态改成错误的值。
+     *
+     * <p>下架不影响历史计划：计划在生成时已把结构写进 `snapshot_json`（§4.3），
+     * 这也是"下架"能做得这么轻的前提。
+     *
+     * @return 下架后的模板摘要
+     */
+    @Transactional
+    public TemplateBriefVO offlineTemplate(Long templateId, Long operatorId, String operatorRole) {
+        if (templateId == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "模板 ID 不能为空");
+        }
+        TemplateBrief template = templateGateway.find(templateId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "模板不存在"));
+
+        boolean isAdmin = "ADMIN".equals(operatorRole);
+        if (!isAdmin && !template.ownerId().equals(operatorId)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "只能下架自己创建的模板");
+        }
+        if (!template.isPublished()) {
+            throw new BizException(ErrorCode.CONFLICT, "只有已上架的模板可以下架，当前状态：" + template.status());
+        }
+        if (!templateGateway.offline(templateId)) {
+            throw new BizException(ErrorCode.CONFLICT, "该模板已被下架，请刷新");
+        }
+        return TemplateBriefVO.from(templateGateway.find(templateId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "模板不存在")));
     }
 
     /**

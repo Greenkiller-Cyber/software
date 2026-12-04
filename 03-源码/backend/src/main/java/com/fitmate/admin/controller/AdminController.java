@@ -59,6 +59,18 @@ public class AdminController {
     }
 
     /**
+     * 下架已上架的模板：管理员可下架任意模板，教练只能下架自己的。
+     *
+     * <p>下架不删数据，历史计划因为存了快照不受影响（§4.3）。
+     */
+    @PostMapping("/templates/{id}/offline")
+    public Result<TemplateBriefVO> offline(@PathVariable Long id) {
+        CurrentUser user = RequestContext.current();
+        requireRoles(user, "该操作仅限教练或管理员执行", "COACH", "ADMIN");
+        return Result.ok(auditService.offlineTemplate(id, user.userId(), user.role()));
+    }
+
+    /**
      * 待审队列（含模板摘要），仅管理员。
      */
     @GetMapping("/audits")

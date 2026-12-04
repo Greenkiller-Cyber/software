@@ -2,8 +2,10 @@ package com.fitmate.common.event;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fitmate.admin.domain.TemplateAuditedEvent;
 import com.fitmate.execution.domain.SetRecordedEvent;
 import com.fitmate.execution.domain.SessionFinishedEvent;
+import com.fitmate.notify.application.AuditNotifier;
 import com.fitmate.notify.application.SessionNotifier;
 import com.fitmate.stats.application.DailyStatAggregator;
 import org.slf4j.Logger;
@@ -21,6 +23,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>{@code stat.daily.aggregate}（组次已记录）→ 日统计聚合</li>
  *   <li>{@code notify.session.finished}（会话已结束）→ 生成训练通知</li>
+ *   <li>{@code notify.audit.result}（审核已出结果）→ 给模板作者发站内信</li>
  * </ul>
  * 若将来同一事件需要多个消费者，应改为 `Map<String, List<Consumer>>`，
  * 并让每个消费者的幂等游标独立（`consume_log.consumer` 字段已支持）。
@@ -33,12 +36,14 @@ public class EventRouter {
     private final ObjectMapper objectMapper;
     private final DailyStatAggregator dailyStatAggregator;
     private final SessionNotifier sessionNotifier;
+    private final AuditNotifier auditNotifier;
 
     public EventRouter(ObjectMapper objectMapper, DailyStatAggregator dailyStatAggregator,
-                       SessionNotifier sessionNotifier) {
+                       SessionNotifier sessionNotifier, AuditNotifier auditNotifier) {
         this.objectMapper = objectMapper;
         this.dailyStatAggregator = dailyStatAggregator;
         this.sessionNotifier = sessionNotifier;
+        this.auditNotifier = auditNotifier;
     }
 
     public void route(String eventType, String payload) {
@@ -47,6 +52,8 @@ public class EventRouter {
                     dailyStatAggregator.onSetRecorded(read(payload, SetRecordedEvent.class));
             case SessionFinishedEvent.TYPE ->
                     sessionNotifier.onSessionFinished(read(payload, SessionFinishedEvent.class));
+            case TemplateAuditedEvent.TYPE ->
+                    auditNotifier.onTemplateAudited(read(payload, TemplateAuditedEvent.class));
             default -> log.warn("未注册的事件类型 {}，已忽略", eventType);
         }
     }

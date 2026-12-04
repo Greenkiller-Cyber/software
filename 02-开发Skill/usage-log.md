@@ -18,6 +18,7 @@
 | 9 | 2026-12-02 | 通知模块（会话结束 → 训练通知） | module-generator | 是（finish 接口从未被调用，DATETIME 取整导致负时长 500） | 是（领域层夹紧 + 回归测试 + 404 映射） |
 | 10 | 2026-12-03 | 发布脚本与生产配置（prod profile / Nginx / systemd） | project-scaffold | 是（PS 5.1 无 BOM 解析中文崩 / 执行策略拦脚本 / MQ 探针拖垮健康检查） | 是（.ps1 带 BOM、Bypass 调用、关闭 rabbit 探针） |
 | 11 | 2026-12-03 | 补审 / 周报 / 提醒三个模块并核对文档 | module-generator + arch-doc-sync | 是（JaCoCo 在中文路径静默失败 / `@Mapper` 不能是内部接口 / 文档状态机比代码多两个状态） | 是（验收清单加覆盖率与状态机对照，usage-log 记坑） |
+| 12 | 2026-12-04 | 补模板下架与审核结果通知 | module-generator + arch-doc-sync | 是（`sc` 别名生成垃圾文件被提交 / jacoco:report 单跑拿旧 exec 算出 61.7% / 契约脚本漏参） | 是（验收清单加"提交前看 --stat"与"改完 Controller 就跑契约比对"） |
 
 ---
 
@@ -248,6 +249,57 @@
 
 **顺带说明**：本轮把 8 个模块、30 个子功能、19 张表、90 个用例、177 个分层文件这些数字统一了一遍，
 并写了 `md2docx.py`（放进 `arch-doc-sync/scripts/`，用来实测页数）与 `check-api-contract.py`（比对 Controller 注解与 openapi 的端点集合，一次就查出 3 处契约与代码不符）把说明书排成 DOCX 再导 PDF 数页：小四 12pt / 1.5 倍行距为 **68 页**，确认落在"40–70 页"区间内。
+
+## 2026-12-04 · 补两个缺口：模板下架 + 审核结果通知（并推翻上一轮的一个判断）
+
+**背景**
+
+上一轮我把「下架」从状态机图里删掉，理由是"没有产品需求"，并写进了 §8.3「本期未完成项」。
+今天回头看，这个判断是错的 —— 不是因为评分要求，而是因为**审核流没有"撤回"就不闭环**：
+模板上架后发现内容有问题，只能看着它继续被会员选走。快照隔离（§4.3）已经把下架的成本压到
+"一行 UPDATE"，不做反而显得是没想到。
+
+顺带把 `notify.audit.result` 补上了：这张表在 §6.5 里挂了一周的"⚠️ 未实现"，
+作者提交完只能反复刷新「我的模板」猜结果 —— 功能能跑，但体验是断的。
+
+**AI 生成了什么**
+
+- `admin/domain/TemplateAuditedEvent`（事件即事实，`AUDIT:{taskId}:v1` 作幂等键）；
+- `notify/application/AuditNotifier`（消费者，复用 `t_event_consume_log` 去重）；
+- `AuditService` 增加 `publishAudited()` 与 `offlineTemplate()`，`TemplateGateway` 端口加 `offline()`；
+- `TemplateReviewMapper.offline()`：`UPDATE ... WHERE status='PUBLISHED'`，影响行数 0 → 409；
+- 前端「我的模板」加下架按钮 + 二次确认文案（说明"历史计划读快照，不受影响"）；
+- 12 个单测（下架 5、事件 3、通知 4），总用例 90 → 102。
+
+**我改了什么（三处 AI 产出有问题）**
+
+1. **`sc query MySQL80` 生成了一个叫 `query` 的文件**。PowerShell 里 `sc` 是 `Set-Content` 的别名，
+   命令把 "MySQL80" 写进了当前目录的 `query` 文件，而我下一条命令 `git add -A` 就把它提交了。
+   `git show --stat` 里一行 `query | 1 +` 很扎眼，用 `git rm --cached` + `--amend` 修掉。
+   **教训：`git add -A` 之前先看 `git status --short`，提交之后看 `--stat` 的文件清单，而不是只看行数。**
+2. **覆盖率从 76.9% 掉到 61.7%**。原因是单独跑 `jacoco:report`：它拿**上次**的 `jacoco.exec`
+   配**这次**新编译的 class，新增类（AuditNotifier 等）算成"未覆盖"，分母还变大了。
+   改成 `mvn test jacoco:report` 一次跑完，得到 78.5%（application + domain，839 行）。
+   **教训：覆盖率是"一次构建的产物"，不能把 exec 和 class 分开更新。**
+3. **`check-api-contract.py` 少传一个参数**，脚本报用法错误而不是"检查通过"。
+   这个设计是对的（宁可失败也不静默跳过），但我的调用习惯错了 —— 加完新接口应当立刻跑一次，
+   而不是等提交前。现在它是我改完 Controller 后的固定动作。
+
+**为什么这样处理**
+
+- 下架用**条件更新**而不是"先查再改"：两个管理员同时点下架，第二个会拿到 409 而不是把
+  `OFFLINE` 改成 `OFFLINE` 还以为成功了。这与审核决策用的是同一套手法（§6.3 图 6-1）。
+- 审核通知走**事件**而不是在 `AuditService` 里直接写通知：通知多一次插入，失败会把整个决策回滚 ——
+  "管理员点了通过却报错"是最难解释的失败。事件与决策同事务落 `t_outbox`，
+  语义上等价于"决定成功就一定有通知"，只是晚几秒（实测 6 秒内到）。
+- 通知文案里**原样带审核意见**：驳回时作者最需要看的就是理由，让他去另一个页面找没有意义。
+
+**对 Skill 的改进**
+
+- `arch-doc-sync` 的验收清单加一条：「改了 Controller 就跑 `check-api-contract.py`，不要等提交前」；
+- `module-generator` 的验收清单加一条：「提交前 `git show --stat` 检查文件清单，防止临时文件混入」；
+- 页数复核固定用 `md2docx.py`（12pt / 1.5 倍）而不是估字数 —— 这轮又印证了一次：估出来 61 页，
+  实测 69 页，误差方向还是"低估"。
 
 ---
 

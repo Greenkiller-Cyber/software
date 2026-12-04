@@ -26,6 +26,11 @@ public record TemplateBrief(Long id, Long ownerId, String status, int version,
         return "PENDING".equals(status);
     }
 
+    /** 只有已上架的模板可以下架。 */
+    public boolean isPublished() {
+        return "PUBLISHED".equals(status);
+    }
+
     /** 给管理端看的一行说明：增肌 · 每周 3 练。 */
     public String subtitle() {
         return goal + " · 每周 " + daysPerWeek + " 练";

@@ -158,13 +158,13 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 >
 > Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
-### 4 已实现状态（2026-12-03，已在 MySQL 8.0.45 上实测）
+### 4 已实现状态（2026-12-04，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | **90 个用例 / 14 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 76.9%（application + domain） |
+| 单元测试 | ✅ | **102 个用例 / 15 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 78.5%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -192,6 +192,19 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 会员授权列表 | ✅ | `/coach/authorizations` 返回 3 条（1 生效 + 2 历史），含 `coachName` 与 `valid`；`/coaches` 只列 ACTIVE 教练 |
 | 发布包与部署脚本 | ✅ | `build-release.ps1` 产出 31.6 MB（jar 29.6 MB + web + db + deploy）；`/actuator/health` UP，`/actuator/env` 404 |
 | 训练提醒（FR-25） | ✅ | 每日 19:00 给"有 ACTIVE 计划且今天没练"的会员发 REMINDER；当天已发则跳过（单测覆盖 4 条规则） |
+| 模板下架 | ✅ | `POST /templates/{id}/offline`：管理员下架任意、教练只能下架自己的；重复下架 409、会员调用 403；只改状态不删数据 |
+| 审核结果通知 | ✅ | 决策 → `t_outbox(notify.audit.result)` → 中继 → 作者站内信（驳回带理由）；消费日志去重，实测 6 秒内到达 |
+
+**下架与审核通知实测记录（2026-12-04，后端 9080 + MySQL 8.0.45）**
+
+| 步骤 | 结果 |
+|------|------|
+| 管理员下架已上架模板 #4 | 200，`status=OFFLINE`，`t_template` 未删行 |
+| 再次下架同一模板 | 409「只有已上架的模板可以下架，当前状态：OFFLINE」 |
+| 会员调用下架接口 | 403（角色校验在控制器，业务校验在服务层） |
+| 教练下架自己创建的模板 #2 | 200，`status=OFFLINE` |
+| 教练提交草稿 → 管理员通过 | 工单 `APPROVED`；6 秒内 `t_outbox` 该行 `NEW → SENT` |
+| 作者消息中心 | 新增 1 条 `AUDIT`「模板审核通过」，未读数 +1；`consume_log` 出现 `AUDIT:3:v1 / audit-notify` |
 
 **教练授权实测记录（2026-12-01，后端 9080 + MySQL 8.0.45）**
 
@@ -416,4 +429,4 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 **90 个 / 14 个测试类** ✅）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **102 个 / 15 个测试类** ✅）
