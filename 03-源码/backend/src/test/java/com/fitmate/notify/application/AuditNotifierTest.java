@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitmate.admin.domain.AuditStatus;
 import com.fitmate.admin.domain.AuditTargetType;
 import com.fitmate.admin.domain.AuditTask;
-import com.fitmate.admin.domain.TemplateAuditedEvent;
+import com.fitmate.admin.domain.AuditDecidedEvent;
 import com.fitmate.notify.domain.Notification;
 import com.fitmate.notify.domain.NotificationRepository;
 import com.fitmate.notify.domain.NotificationType;
@@ -42,35 +42,42 @@ class AuditNotifierTest {
         notifier = new AuditNotifier(consumeLog, notifications, new ObjectMapper());
     }
 
-    private TemplateAuditedEvent approved() {
+    private AuditDecidedEvent approved() {
         AuditTask task = new AuditTask(7L, AuditTargetType.TEMPLATE, 21L, AuditStatus.APPROVED,
                 1L, "内容完整", LocalDateTime.now().minusMinutes(1), LocalDateTime.now());
-        return TemplateAuditedEvent.of(task, 5L, "内容完整");
+        return AuditDecidedEvent.of(task, 5L, "内容完整");
     }
 
-    private TemplateAuditedEvent rejected() {
+    private AuditDecidedEvent rejected() {
         AuditTask task = new AuditTask(8L, AuditTargetType.TEMPLATE, 22L, AuditStatus.REJECTED,
                 1L, "动作顺序不合理", LocalDateTime.now().minusMinutes(1), LocalDateTime.now());
-        return TemplateAuditedEvent.of(task, 5L, "动作顺序不合理");
+        return AuditDecidedEvent.of(task, 5L, "动作顺序不合理");
+    }
+
+    private AuditDecidedEvent coachDecision(boolean approved, String comment) {
+        AuditTask task = new AuditTask(9L, AuditTargetType.COACH, 5L,
+                approved ? AuditStatus.APPROVED : AuditStatus.REJECTED, 1L, comment,
+                LocalDateTime.now().minusMinutes(1), LocalDateTime.now());
+        return AuditDecidedEvent.of(task, 5L, comment);
     }
 
     @Test
     @DisplayName("通过：给作者写一条 AUDIT 类型通知，标题写明通过")
     void approveWritesNotification() {
-        notifier.onTemplateAudited(approved());
+        notifier.onAuditDecided(approved());
 
         assertEquals(1, notifications.saved.size());
         Notification n = notifications.saved.get(0);
         assertEquals(5L, n.userId(), "通知必须发给模板作者，而不是管理员");
         assertEquals(NotificationType.AUDIT, n.type());
         assertTrue(n.payloadJson().contains("模板审核通过"));
-        assertTrue(n.payloadJson().contains("\"templateId\":21"));
+        assertTrue(n.payloadJson().contains("\"targetId\":21"));
     }
 
     @Test
     @DisplayName("驳回：消息里带审核意见（作者据此知道改什么）")
     void rejectCarriesReason() {
-        notifier.onTemplateAudited(rejected());
+        notifier.onAuditDecided(rejected());
 
         String payload = notifications.saved.get(0).payloadJson();
         assertTrue(payload.contains("模板被驳回"));
@@ -78,12 +85,34 @@ class AuditNotifierTest {
     }
 
     @Test
+    @DisplayName("教练资质通过：标题与文案都指向资质，不写「模板」")
+    void coachApprovalUsesQualificationWording() {
+        notifier.onAuditDecided(coachDecision(true, "材料齐全"));
+
+        String payload = notifications.saved.get(0).payloadJson();
+        assertTrue(payload.contains("教练资质审核通过"));
+        assertTrue(payload.contains("可以选择你作为教练"));
+        assertTrue(!payload.contains("模板 #"), "资质通知不能复用模板文案");
+    }
+
+    @Test
+    @DisplayName("教练资质驳回：理由原样进消息，并提示去「我的模板」重提")
+    void coachRejectionCarriesReason() {
+        notifier.onAuditDecided(coachDecision(false, "证书照片不清晰"));
+
+        String payload = notifications.saved.get(0).payloadJson();
+        assertTrue(payload.contains("教练资质被驳回"));
+        assertTrue(payload.contains("证书照片不清晰"));
+        assertTrue(payload.contains("重新提交"));
+    }
+
+    @Test
     @DisplayName("重复投递同一事件：只写一条通知（消费日志去重）")
     void duplicateEventIsIdempotent() {
-        TemplateAuditedEvent event = approved();
+        AuditDecidedEvent event = approved();
 
-        notifier.onTemplateAudited(event);
-        notifier.onTemplateAudited(event);
+        notifier.onAuditDecided(event);
+        notifier.onAuditDecided(event);
 
         assertEquals(1, notifications.saved.size());
         assertEquals(1, consumeLog.consumed.size());
@@ -95,7 +124,7 @@ class AuditNotifierTest {
         AuditTask task = new AuditTask(9L, AuditTargetType.TEMPLATE, 23L, AuditStatus.APPROVED,
                 1L, null, LocalDateTime.now(), LocalDateTime.now());
 
-        notifier.onTemplateAudited(TemplateAuditedEvent.of(task, null, null));
+        notifier.onAuditDecided(AuditDecidedEvent.of(task, null, null));
 
         assertEquals(0, notifications.saved.size());
         assertEquals(0, consumeLog.consumed.size());

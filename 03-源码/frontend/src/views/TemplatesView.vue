@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchMyTemplates, offlineTemplate, submitTemplate } from '@/api/endpoints'
-import type { TemplateBriefVO } from '@/api/types'
+import { fetchMyQualification, fetchMyTemplates, offlineTemplate, submitQualification, submitTemplate } from '@/api/endpoints'
+import type { CoachQualificationVO, TemplateBriefVO } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 
 /**
  * 我的模板：教练提交审核的入口（FR-08 的用户侧）。
@@ -26,9 +27,61 @@ const STATUS: Record<string, { text: string; type: 'info' | 'warning' | 'success
   OFFLINE: { text: '已下架', type: 'info' },
 }
 
+const auth = useAuthStore()
+const isCoach = computed(() => auth.user?.role === 'COACH')
+
 const loading = ref(false)
 const list = ref<TemplateBriefVO[]>([])
 const busyId = ref<number | null>(null)
+
+/**
+ * 教练资质（FR-17）：教练端唯一的"提交给平台"入口。
+ *
+ * 状态与模板同构：PENDING（等结果）→ ACTIVE / REJECTED，驳回后可改后重提。
+ * 只有 ACTIVE 的教练才会出现在会员的授权列表里，所以这张卡片直接影响"能不能被选"。
+ */
+const QUALIFICATION_STATUS: Record<string, { text: string; type: 'info' | 'warning' | 'success' | 'danger' }> = {
+  PENDING: { text: '审核中', type: 'warning' },
+  ACTIVE: { text: '已通过', type: 'success' },
+  REJECTED: { text: '已驳回', type: 'danger' },
+  SUSPENDED: { text: '已暂停', type: 'info' },
+}
+
+const qualification = ref<CoachQualificationVO | null>(null)
+const qualForm = reactive({ certifications: '', years: 0, intro: '' })
+const qualLoading = ref(false)
+const qualSaving = ref(false)
+
+async function loadQualification() {
+  if (!isCoach.value) return
+  qualLoading.value = true
+  try {
+    qualification.value = await fetchMyQualification()
+    qualForm.certifications = qualification.value.certifications ?? ''
+    qualForm.years = qualification.value.years ?? 0
+    qualForm.intro = qualification.value.intro ?? ''
+  } finally {
+    qualLoading.value = false
+  }
+}
+
+async function saveQualification() {
+  if (!qualForm.certifications.trim()) {
+    ElMessage.warning('请填写资质证明（证书编号或证明链接）')
+    return
+  }
+  qualSaving.value = true
+  try {
+    qualification.value = await submitQualification({
+      certifications: qualForm.certifications.trim(),
+      years: Number(qualForm.years) || 0,
+      intro: qualForm.intro.trim(),
+    })
+    ElMessage.success('已提交，等待管理员审核')
+  } finally {
+    qualSaving.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -71,7 +124,9 @@ async function submit(row: TemplateBriefVO) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await Promise.all([load(), loadQualification()])
+})
 </script>
 
 <template>
@@ -85,6 +140,68 @@ onMounted(load)
       </div>
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
+
+    <el-card v-if="isCoach" v-loading="qualLoading" shadow="never" class="qual">
+      <template #header>
+        <div class="qual__head">
+          <span>教练资质（FR-17）</span>
+          <el-tag
+            v-if="qualification"
+            :type="QUALIFICATION_STATUS[qualification.status]?.type ?? 'info'"
+            effect="light"
+          >
+            {{ QUALIFICATION_STATUS[qualification.status]?.text ?? qualification.status }}
+          </el-tag>
+        </div>
+      </template>
+
+      <el-alert
+        v-if="qualification?.status === 'REJECTED' && qualification.reviewComment"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="`驳回理由：${qualification.reviewComment}`"
+        class="qual__alert"
+      />
+      <el-alert
+        v-else-if="qualification?.status === 'PENDING'"
+        type="info"
+        :closable="false"
+        show-icon
+        title="已提交，管理员处理后会在消息中心通知你"
+        class="qual__alert"
+      />
+
+      <el-form label-width="90px" :disabled="!qualification?.canSubmit">
+        <el-form-item label="资质证明" required>
+          <el-input v-model="qualForm.certifications" maxlength="255" show-word-limit
+                    placeholder="证书编号，或证明材料的链接" />
+        </el-form-item>
+        <el-form-item label="从业年限">
+          <el-input-number v-model="qualForm.years" :min="0" :max="60" />
+        </el-form-item>
+        <el-form-item label="简介">
+          <el-input v-model="qualForm.intro" type="textarea" :rows="2" maxlength="500" show-word-limit
+                    placeholder="擅长方向、带练经历等" />
+        </el-form-item>
+      </el-form>
+
+      <div class="qual__foot">
+        <el-button
+          v-if="qualification?.canSubmit"
+          type="primary"
+          :loading="qualSaving"
+          @click="saveQualification"
+        >
+          {{ qualification.status === 'REJECTED' ? '修改后重新提交' : '提交资质审核' }}
+        </el-button>
+        <span v-else class="muted">
+          {{ qualification?.status === 'ACTIVE'
+            ? '资质已通过，会员可以在授权列表里选到你'
+            : '审核中，暂不可修改' }}
+        </span>
+      </div>
+    </el-card>
 
     <el-card shadow="never">
       <el-table v-loading="loading" :data="list" empty-text="还没有模板">
@@ -168,6 +285,22 @@ onMounted(load)
 }
 .note {
   margin-top: 16px;
+}
+.qual {
+  margin-bottom: 16px;
+}
+.qual__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.qual__alert {
+  margin-bottom: 12px;
+}
+.qual__foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .note p {
   margin: 6px 0;

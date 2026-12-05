@@ -2,7 +2,7 @@ package com.fitmate.common.event;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fitmate.admin.domain.TemplateAuditedEvent;
+import com.fitmate.admin.domain.AuditDecidedEvent;
 import com.fitmate.execution.domain.SetRecordedEvent;
 import com.fitmate.execution.domain.SessionFinishedEvent;
 import com.fitmate.notify.application.AuditNotifier;
@@ -52,8 +52,8 @@ public class EventRouter {
                     dailyStatAggregator.onSetRecorded(read(payload, SetRecordedEvent.class));
             case SessionFinishedEvent.TYPE ->
                     sessionNotifier.onSessionFinished(read(payload, SessionFinishedEvent.class));
-            case TemplateAuditedEvent.TYPE ->
-                    auditNotifier.onTemplateAudited(read(payload, TemplateAuditedEvent.class));
+            case AuditDecidedEvent.TYPE ->
+                    auditNotifier.onAuditDecided(read(payload, AuditDecidedEvent.class));
             default -> log.warn("未注册的事件类型 {}，已忽略", eventType);
         }
     }

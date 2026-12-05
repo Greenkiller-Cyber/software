@@ -361,6 +361,49 @@ paths:
               schema: {$ref: '#/components/schemas/Result'}
         '400': {$ref: '#/components/responses/BadRequest'}
 
+  /api/v1/coach/qualification:
+    get:
+      operationId: getMyQualification
+      tags: [coach]
+      summary: 我的教练资质（提交后刷新、被驳回时看理由）
+      description: 只有 COACH 能查自己的；`canSubmit` 为真时前端才显示「提交/重提」按钮。
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: submitQualification
+      tags: [coach]
+      summary: 提交教练资质（FR-17）
+      description: |
+        与模板审核共用 `t_audit_task`。规则：本人提交（管理员可代提交）；已 ACTIVE 再提 → 409；
+        审核中重复提交 → 409；被驳回后可重提。提交后状态 PENDING 并挂上工单号。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [certifications]
+              properties:
+                certifications:
+                  type: string
+                  maxLength: 255
+                  description: 证书编号或证明材料链接
+                years:
+                  type: integer
+                  minimum: 0
+                  maximum: 60
+                intro:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/coach/authorizations:
     post:
       operationId: grantAuthorization

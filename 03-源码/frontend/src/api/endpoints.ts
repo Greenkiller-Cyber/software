@@ -7,6 +7,7 @@ import type {
   CoachMemberVO,
   CoachOptionVO,
   MyAuthorizationVO,
+  CoachQualificationVO,
   TemplateBriefVO,
   WeeklyReportVO,
   Exercise,
@@ -140,6 +141,19 @@ export function fetchMyTemplates() {
 
 export function submitTemplate(id: number) {
   return http.post<never, AuditTaskVO>(`/v1/templates/${id}/submit`)
+}
+
+/** 教练资质：提交后刷新用，驳回时带回理由。 */
+export function fetchMyQualification() {
+  return http.get<never, CoachQualificationVO>('/v1/coach/qualification')
+}
+
+export function submitQualification(payload: {
+  certifications: string
+  years: number
+  intro: string
+}) {
+  return http.post<never, CoachQualificationVO>('/v1/coach/qualification', payload)
 }
 
 /** 下架已上架的模板：管理员可下架任意模板，教练只能下架自己的。 */

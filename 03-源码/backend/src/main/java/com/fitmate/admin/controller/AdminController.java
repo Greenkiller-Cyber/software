@@ -4,8 +4,10 @@ import com.fitmate.admin.application.AuditService;
 import com.fitmate.admin.application.dto.AdminOverviewVO;
 import com.fitmate.admin.application.dto.AuditQueueItemVO;
 import com.fitmate.admin.application.dto.AuditTaskVO;
+import com.fitmate.admin.application.dto.CoachQualificationVO;
 import com.fitmate.admin.application.dto.TemplateBriefVO;
 import com.fitmate.admin.controller.dto.AuditDecisionRequest;
+import com.fitmate.admin.controller.dto.CoachQualificationRequest;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
 import com.fitmate.common.Result;
@@ -56,6 +58,30 @@ public class AdminController {
         CurrentUser user = RequestContext.current();
         requireRoles(user, "该操作仅限教练或管理员执行", "COACH", "ADMIN");
         return Result.ok(auditService.myTemplates(user.userId(), user.role()));
+    }
+
+    /**
+     * 我的教练资质：教练端提交后刷新、被驳回时看理由。
+     */
+    @GetMapping("/coach/qualification")
+    public Result<CoachQualificationVO> myQualification() {
+        CurrentUser user = RequestContext.current();
+        requireRoles(user, "该操作仅限教练执行", "COACH");
+        return Result.ok(auditService.myQualification(user.userId(), true));
+    }
+
+    /**
+     * 提交教练资质（FR-17）：教练本人提交，管理员可代提交。
+     *
+     * <p>与模板审核共用 `t_audit_task`，管理员在同一个待审队列里处理两类对象。
+     */
+    @PostMapping("/coach/qualification")
+    public Result<CoachQualificationVO> submitQualification(
+            @Valid @RequestBody CoachQualificationRequest request) {
+        CurrentUser user = RequestContext.current();
+        requireRoles(user, "该操作仅限教练或管理员执行", "COACH", "ADMIN");
+        return Result.ok(auditService.submitCoachQualification(user.userId(), user.userId(), user.role(),
+                request.certifications(), request.years(), request.intro()));
     }
 
     /**

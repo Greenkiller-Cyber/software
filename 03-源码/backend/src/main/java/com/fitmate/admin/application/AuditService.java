@@ -2,14 +2,17 @@ package com.fitmate.admin.application;
 
 import com.fitmate.admin.application.dto.AuditQueueItemVO;
 import com.fitmate.admin.application.dto.AuditTaskVO;
+import com.fitmate.admin.application.dto.CoachQualificationVO;
 import com.fitmate.admin.application.dto.TemplateBriefVO;
 import com.fitmate.admin.domain.AdminOverview;
 import com.fitmate.admin.domain.AdminOverviewRepository;
+import com.fitmate.admin.domain.AuditDecidedEvent;
 import com.fitmate.admin.domain.AuditStatus;
 import com.fitmate.admin.domain.AuditTask;
 import com.fitmate.admin.domain.AuditTaskRepository;
 import com.fitmate.admin.domain.AuditTargetType;
-import com.fitmate.admin.domain.TemplateAuditedEvent;
+import com.fitmate.admin.domain.CoachBrief;
+import com.fitmate.admin.domain.CoachGateway;
 import com.fitmate.admin.domain.TemplateBrief;
 import com.fitmate.admin.domain.TemplateGateway;
 import com.fitmate.common.BizException;
@@ -32,7 +35,8 @@ import java.util.List;
  *   <li>提交人必须是**模板创建者本人**或管理员；</li>
  *   <li>只有 DRAFT / REJECTED 的模板能提交，重复提交 → 409；</li>
  *   <li>驳回必须写意见（否则提交人不知道为什么被拒）；</li>
- *   <li>一张工单只能处理一次，第二次 → 409（靠条件更新，不靠先查）。</li>
+ *   <li>一张工单只能处理一次，第二次 → 409（靠条件更新，不靠先查）；</li>
+ *   <li>教练资质与模板共用同一套工单：对象不同，流程不变（`AuditTargetType` 区分）。</li>
  * </ol>
  */
 @Service
@@ -41,19 +45,27 @@ public class AuditService {
     /** 一次最多取 100 条待审，避免管理端一次拉全表。 */
     private static final int MAX_QUEUE = 100;
 
+    /** 资质字段上限，与 `t_coach` 的列宽一致。 */
+    private static final int MAX_CERT_LEN = 255;
+    private static final int MAX_INTRO_LEN = 500;
+    private static final int MAX_YEARS = 60;
+
     private final AuditTaskRepository auditTaskRepository;
     private final TemplateGateway templateGateway;
+    private final CoachGateway coachGateway;
     private final AdminOverviewRepository adminOverviewRepository;
     private final OutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
 
     public AuditService(AuditTaskRepository auditTaskRepository,
                         TemplateGateway templateGateway,
+                        CoachGateway coachGateway,
                         AdminOverviewRepository adminOverviewRepository,
                         OutboxRepository outboxRepository,
                         ObjectMapper objectMapper) {
         this.auditTaskRepository = auditTaskRepository;
         this.templateGateway = templateGateway;
+        this.coachGateway = coachGateway;
         this.adminOverviewRepository = adminOverviewRepository;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
@@ -109,12 +121,18 @@ public class AuditService {
     }
 
     private AuditQueueItemVO toQueueItem(AuditTask task) {
-        if (task.targetType() != AuditTargetType.TEMPLATE) {
-            return AuditQueueItemVO.missingTarget(task);
+        if (task.targetType() == AuditTargetType.TEMPLATE) {
+            return templateGateway.find(task.targetId())
+                    .map(brief -> AuditQueueItemVO.of(task, brief.name(), brief.subtitle(), brief.version()))
+                    .orElseGet(() -> AuditQueueItemVO.missingTarget(task));
         }
-        return templateGateway.find(task.targetId())
-                .map(brief -> AuditQueueItemVO.of(task, brief.name(), brief.subtitle(), brief.version()))
-                .orElseGet(() -> AuditQueueItemVO.missingTarget(task));
+        if (task.targetType() == AuditTargetType.COACH) {
+            return coachGateway.find(task.targetId())
+                    .map(brief -> AuditQueueItemVO.of(task, brief.realName(),
+                            "教练资质 · " + brief.subtitle(), null))
+                    .orElseGet(() -> AuditQueueItemVO.missingTarget(task));
+        }
+        return AuditQueueItemVO.missingTarget(task);
     }
 
     /**
@@ -178,7 +196,13 @@ public class AuditService {
                 // 驳回意味着内容要改：版本 +1，旧审核结论不再代表当前内容
                 templateGateway.bumpVersion(task.targetId());
             }
-            publishAudited(decided);
+            // 模板的作者才收通知，管理员代提交时也一样
+            Long ownerId = templateGateway.find(task.targetId()).map(TemplateBrief::ownerId).orElse(null);
+            publishAudited(decided, ownerId);
+        } else if (task.targetType() == AuditTargetType.COACH) {
+            coachGateway.applyDecision(task.targetId(), approved);
+            // 教练 ID 就是用户 ID，通知对象即审核对象
+            publishAudited(decided, task.targetId());
         }
         return decided;
     }
@@ -190,11 +214,8 @@ public class AuditService {
      * 管理员点了通过却报错，是最难解释的失败（见 {@link TemplateAuditedEvent}）。
      * 模板不存在时拿不到作者，就不发通知（审核对象被删属于异常路径，不阻塞决策）。
      */
-    private void publishAudited(AuditTask decided) {
-        Long ownerId = templateGateway.find(decided.targetId())
-                .map(TemplateBrief::ownerId)
-                .orElse(null);
-        TemplateAuditedEvent event = TemplateAuditedEvent.of(decided, ownerId, decided.comment());
+    private void publishAudited(AuditTask decided, Long ownerId) {
+        AuditDecidedEvent event = AuditDecidedEvent.of(decided, ownerId, decided.comment());
         try {
             outboxRepository.save(OutboxMessage.newPending(event.type(),
                     objectMapper.writeValueAsString(event)));
@@ -202,6 +223,81 @@ public class AuditService {
             // 事件序列化失败不能让已经落库的审核决定回滚：记日志，宁可少一条通知
             throw new IllegalStateException("审核结果事件序列化失败，已回滚决策", e);
         }
+    }
+
+    /**
+     * 教练提交资质（本人提交；管理员可代提交）。
+     *
+     * <p>状态机：初始 `PENDING`（无工单）→ 提交 → `PENDING`（有工单）→ `ACTIVE` / `REJECTED`。
+     * 已通过的教练不能再提交（409）；审核中也不能重复提交（409）；被驳回后可重提。
+     *
+     * @param coachId 被审核的教练（= 用户 ID）
+     */
+    @Transactional
+    public CoachQualificationVO submitCoachQualification(Long coachId, Long operatorId, String operatorRole,
+                                                         String certifications, Integer years, String intro) {
+        if (coachId == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "教练 ID 不能为空");
+        }
+        String cert = certifications == null ? "" : certifications.trim();
+        if (cert.isEmpty()) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "请填写资质证明");
+        }
+        if (cert.length() > MAX_CERT_LEN) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "资质证明不能超过 " + MAX_CERT_LEN + " 字");
+        }
+        if (intro != null && intro.length() > MAX_INTRO_LEN) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "简介不能超过 " + MAX_INTRO_LEN + " 字");
+        }
+        int yearValue = years == null ? 0 : years;
+        if (yearValue < 0 || yearValue > MAX_YEARS) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "从业年限应在 0–" + MAX_YEARS + " 之间");
+        }
+
+        CoachBrief coach = coachGateway.find(coachId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "教练不存在"));
+
+        boolean isAdmin = "ADMIN".equals(operatorRole);
+        if (!isAdmin && !coachId.equals(operatorId)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "只能提交自己的资质");
+        }
+        if (coach.isActive()) {
+            throw new BizException(ErrorCode.CONFLICT, "资质已通过审核，无需重复提交");
+        }
+        if (coach.isUnderReview()) {
+            throw new BizException(ErrorCode.CONFLICT, "资质正在审核中，请等待结果");
+        }
+        if (!coach.canSubmit()) {
+            throw new BizException(ErrorCode.CONFLICT, "当前状态不可提交：" + coach.status());
+        }
+
+        AuditTask task = auditTaskRepository.create(
+                AuditTask.pending(AuditTargetType.COACH, coachId, LocalDateTime.now()));
+        if (!coachGateway.submit(coachId, task.id(), cert, yearValue, intro)) {
+            // 条件更新没命中：并发下已被另一个请求提交
+            throw new BizException(ErrorCode.CONFLICT, "资质状态已变化，请刷新后重试");
+        }
+        return myQualification(coachId, false);
+    }
+
+    /**
+     * 我的资质：教练端提交后刷新用，驳回时把理由带回去。
+     *
+     * @param checkOwnership true 时校验"只能看自己的"（管理员不受限）
+     */
+    public CoachQualificationVO myQualification(Long coachId, boolean checkOwnership) {
+        CoachBrief coach = coachGateway.find(coachId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "教练不存在"));
+        String comment = null;
+        LocalDateTime reviewedAt = null;
+        if (coach.auditTaskId() != null) {
+            AuditTask task = auditTaskRepository.findById(coach.auditTaskId()).orElse(null);
+            if (task != null) {
+                comment = task.comment();
+                reviewedAt = task.decidedAt();
+            }
+        }
+        return CoachQualificationVO.of(coach, comment, reviewedAt);
     }
 
     /**

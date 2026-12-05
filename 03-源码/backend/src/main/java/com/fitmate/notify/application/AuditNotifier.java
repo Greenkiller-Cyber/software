@@ -2,7 +2,7 @@ package com.fitmate.notify.application;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fitmate.admin.domain.TemplateAuditedEvent;
+import com.fitmate.admin.domain.AuditDecidedEvent;
 import com.fitmate.notify.domain.Notification;
 import com.fitmate.notify.domain.NotificationRepository;
 import com.fitmate.notify.domain.NotificationType;
@@ -44,7 +44,7 @@ public class AuditNotifier {
     }
 
     @Transactional
-    public void onTemplateAudited(TemplateAuditedEvent event) {
+    public void onAuditDecided(AuditDecidedEvent event) {
         if (event.ownerId() == null) {
             log.warn("审核结果缺少作者 ID，跳过通知 task={}", event.taskId());
             return;
@@ -55,9 +55,10 @@ public class AuditNotifier {
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("title", event.approved() ? "模板审核通过" : "模板被驳回");
+        payload.put("title", titleOf(event));
         payload.put("message", buildMessage(event));
-        payload.put("templateId", event.templateId());
+        payload.put("targetType", event.targetType());
+        payload.put("targetId", event.targetId());
         payload.put("taskId", event.taskId());
         payload.put("approved", event.approved());
 
@@ -65,18 +66,34 @@ public class AuditNotifier {
                 NotificationType.AUDIT, toJson(payload), null, "SENT", LocalDateTime.now());
         notificationRepository.save(notification);
 
-        log.debug("已生成审核结果通知 owner={} template={} approved={}",
-                event.ownerId(), event.templateId(), event.approved());
+        log.debug("已生成审核结果通知 owner={} {}={} approved={}",
+                event.ownerId(), event.targetType(), event.targetId(), event.approved());
     }
 
-    private String buildMessage(TemplateAuditedEvent event) {
+    private String titleOf(AuditDecidedEvent event) {
+        if (event.isCoachQualification()) {
+            return event.approved() ? "教练资质审核通过" : "教练资质被驳回";
+        }
+        return event.approved() ? "模板审核通过" : "模板被驳回";
+    }
+
+    private String buildMessage(AuditDecidedEvent event) {
+        if (event.isCoachQualification()) {
+            if (event.approved()) {
+                return "你的教练资质已通过审核，会员现在可以选择你作为教练并授权查看训练数据。";
+            }
+            String reason = event.comment() == null || event.comment().isBlank()
+                    ? "管理员未填写理由"
+                    : event.comment().trim();
+            return "你的教练资质被驳回：" + reason + "。补齐材料后可在「我的模板 → 教练资质」重新提交。";
+        }
         if (event.approved()) {
-            return "模板 #" + event.templateId() + " 已通过审核并上架，会员现在可以在生成计划时选到它。";
+            return "模板 #" + event.targetId() + " 已通过审核并上架，会员现在可以在生成计划时选到它。";
         }
         String reason = event.comment() == null || event.comment().isBlank()
                 ? "管理员未填写理由"
                 : event.comment().trim();
-        return "模板 #" + event.templateId() + " 被驳回：" + reason
+        return "模板 #" + event.targetId() + " 被驳回：" + reason
                 + "。修改后可在「我的模板」重新提交，版本号会自动 +1。";
     }
 
@@ -85,7 +102,7 @@ public class AuditNotifier {
             return objectMapper.writeValueAsString(payload);
         } catch (JsonProcessingException e) {
             log.warn("审核通知载荷序列化失败，降级为纯文本", e);
-            return "{\"title\":\"模板审核结果\",\"message\":\"审核结果已出，请到「我的模板」查看\"}";
+            return "{\"title\":\"审核结果\",\"message\":\"审核结果已出，请到对应页面查看\"}";
         }
     }
 }

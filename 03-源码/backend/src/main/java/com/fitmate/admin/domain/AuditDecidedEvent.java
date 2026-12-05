@@ -5,7 +5,11 @@ import com.fitmate.common.event.DomainEvent;
 import java.time.LocalDateTime;
 
 /**
- * 模板审核已出结果事件（`notify.audit.result`）。
+ * 审核已出结果事件（`notify.audit.result`）。
+ *
+ * <p>一个事件承载两种审核对象（模板、教练资质）：消费者只关心"谁被审了、结果如何"，
+ * 文案按 `targetType` 分派即可。不拆成两个事件类型，是因为它们的投递、幂等、重试语义完全一样，
+ * 拆开只会让路由表变长。
  *
  * <p>为什么用事件而不是在 `AuditService` 里直接写通知：
  * <ol>
@@ -16,11 +20,15 @@ import java.time.LocalDateTime;
  * </ol>
  *
  * <p>幂等键 `AUDIT:任务号:v1`：同一张工单只会产生一次决定，重复投递由消费日志拦下。
+ *
+ * @param targetType TEMPLATE / COACH
+ * @param ownerId    通知接收人：模板作者，或教练本人（`t_coach.coach_id` 即用户 ID）
  */
-public record TemplateAuditedEvent(
+public record AuditDecidedEvent(
         String eventId,
         Long taskId,
-        Long templateId,
+        String targetType,
+        Long targetId,
         Long ownerId,
         boolean approved,
         String comment,
@@ -29,14 +37,14 @@ public record TemplateAuditedEvent(
 
     public static final String TYPE = "notify.audit.result";
 
-    public static TemplateAuditedEvent of(AuditTask task, Long ownerId, String comment) {
-        boolean approved = task.status() == AuditStatus.APPROVED;
-        return new TemplateAuditedEvent(
+    public static AuditDecidedEvent of(AuditTask task, Long ownerId, String comment) {
+        return new AuditDecidedEvent(
                 "AUDIT:" + task.id() + ":v1",
                 task.id(),
+                task.targetType().name(),
                 task.targetId(),
                 ownerId,
-                approved,
+                task.status() == AuditStatus.APPROVED,
                 comment,
                 task.decidedAt() == null ? LocalDateTime.now() : task.decidedAt()
         );
@@ -45,5 +53,9 @@ public record TemplateAuditedEvent(
     @Override
     public String type() {
         return TYPE;
+    }
+
+    public boolean isCoachQualification() {
+        return "COACH".equals(targetType);
     }
 }

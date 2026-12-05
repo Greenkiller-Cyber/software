@@ -130,6 +130,8 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 全部已读 | `POST /api/v1/notifications/read-all` | 返回实际更新条数 |
 | 我的授权列表 | `GET /api/v1/coach/authorizations` | 仅 MEMBER；含已收回/已过期，`valid` 服务端算 |
 | 教练名录 | `GET /api/v1/coaches` | 只列已通过资质审核（`ACTIVE`）的教练 |
+| 我的资质 | `GET /api/v1/coach/qualification` | 仅 COACH；驳回时带回理由与 `canSubmit` |
+| 提交资质 | `POST /api/v1/coach/qualification` | 本人提交；已通过或审核中 409；被驳回可重提 |
 | 我的模板 | `GET /api/v1/templates/mine` | COACH 看自己 / ADMIN 看全部；`submittable` 由后端算 |
 | 提交审核 | `POST /api/v1/templates/{id}/submit` | COACH 本人或 ADMIN；重复提交 409 |
 | 待审队列 | `GET /api/v1/audits` | 仅 ADMIN；含模板摘要，避免前端逐个查 |
@@ -158,13 +160,13 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 >
 > Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
-### 4 已实现状态（2026-12-04，已在 MySQL 8.0.45 上实测）
+### 4 已实现状态（2026-12-05，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | **102 个用例 / 15 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 78.5%（application + domain） |
+| 单元测试 | ✅ | **112 个用例 / 15 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 79.5%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -193,7 +195,21 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 发布包与部署脚本 | ✅ | `build-release.ps1` 产出 31.6 MB（jar 29.6 MB + web + db + deploy）；`/actuator/health` UP，`/actuator/env` 404 |
 | 训练提醒（FR-25） | ✅ | 每日 19:00 给"有 ACTIVE 计划且今天没练"的会员发 REMINDER；当天已发则跳过（单测覆盖 4 条规则） |
 | 模板下架 | ✅ | `POST /templates/{id}/offline`：管理员下架任意、教练只能下架自己的；重复下架 409、会员调用 403；只改状态不删数据 |
-| 审核结果通知 | ✅ | 决策 → `t_outbox(notify.audit.result)` → 中继 → 作者站内信（驳回带理由）；消费日志去重，实测 6 秒内到达 |
+| 审核结果通知 | ✅ | 决策 → `t_outbox(notify.audit.result)` → 中继 → 站内信（驳回带理由）；模板与教练资质共用，按 `targetType` 分派文案 |
+| 教练资质审核（FR-17） | ✅ | 教练提交 → 待审队列（与模板混排）→ 通过转 `ACTIVE`（进入教练名录）/ 驳回留理由；重复提交 409、会员调用 403 |
+
+**教练资质审核实测记录（2026-12-05，后端 9080 + MySQL 8.0.45）**
+
+| 步骤 | 结果 |
+|------|------|
+| 教练 2 查资质（初始 PENDING、无工单） | `canSubmit=true`，`years=5` |
+| 提交资质（NSCA-CPT / 6 年 / 简介） | 200，`status=PENDING`、`canSubmit=false`，生成工单 |
+| 重复提交 | 409「资质正在审核中，请等待结果」 |
+| 会员调用提交接口 | 403 |
+| 管理员待审队列 | 1 条 COACH：「李强 / 教练资质 · 6 年从业 · NSCA-CPT 2023」 |
+| 管理员通过 | 工单 `APPROVED`，`t_coach.status=ACTIVE`；6 秒内收到「教练资质审核通过」站内信 |
+| 驳回路径 | 理由「证书有效期需覆盖近两年」可从 `GET /coach/qualification` 读到，`canSubmit=true` |
+| 驳回后重提 | 200，新工单号（旧工单保留）；再次通过后 `/coaches` 名录恢复 1 人 |
 
 **下架与审核通知实测记录（2026-12-04，后端 9080 + MySQL 8.0.45）**
 
@@ -429,4 +445,4 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 **102 个 / 15 个测试类** ✅）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **112 个 / 15 个测试类** ✅）

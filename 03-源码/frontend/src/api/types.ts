@@ -172,6 +172,19 @@ export interface CoachOptionVO {
   intro: string | null
 }
 
+/** 教练资质，与 CoachQualificationVO 对应 */
+export interface CoachQualificationVO {
+  coachId: number
+  realName: string
+  status: 'PENDING' | 'ACTIVE' | 'REJECTED' | 'SUSPENDED'
+  certifications: string | null
+  years: number
+  intro: string | null
+  canSubmit: boolean
+  reviewComment: string | null
+  reviewedAt: string | null
+}
+
 /** 我的模板，与 TemplateBriefVO 对应 */
 export interface TemplateBriefVO {
   id: number

@@ -6,6 +6,9 @@ import com.fitmate.admin.domain.AuditStatus;
 import com.fitmate.admin.domain.AuditTargetType;
 import com.fitmate.admin.domain.AuditTask;
 import com.fitmate.admin.domain.AuditTaskRepository;
+import com.fitmate.admin.domain.AuditDecidedEvent;
+import com.fitmate.admin.domain.CoachBrief;
+import com.fitmate.admin.domain.CoachGateway;
 import com.fitmate.admin.domain.TemplateBrief;
 import com.fitmate.admin.domain.TemplateGateway;
 import com.fitmate.common.BizException;
@@ -41,6 +44,7 @@ class AuditServiceTest {
 
     private FakeAuditTaskRepository taskRepository;
     private FakeTemplateGateway templateGateway;
+    private FakeCoachGateway coachGateway;
     private FakeOutboxRepository outboxRepository;
     private AuditService service;
 
@@ -48,9 +52,10 @@ class AuditServiceTest {
     void setUp() {
         taskRepository = new FakeAuditTaskRepository();
         templateGateway = new FakeTemplateGateway();
+        coachGateway = new FakeCoachGateway();
         outboxRepository = new FakeOutboxRepository();
-        service = new AuditService(taskRepository, templateGateway, () -> new AdminOverview(
-                1, 1, 0, 0, 0, 0, BigDecimal.ZERO, 0),
+        service = new AuditService(taskRepository, templateGateway, coachGateway,
+                () -> new AdminOverview(1, 1, 0, 0, 0, 0, BigDecimal.ZERO, 0),
                 outboxRepository,
                 new ObjectMapper().registerModule(new JavaTimeModule()));
     }
@@ -178,6 +183,7 @@ class AuditServiceTest {
         assertEquals("notify.audit.result", message.eventType());
         assertTrue(message.payload().contains("\"ownerId\":5"), "载荷里必须带作者，否则通知发不出去");
         assertTrue(message.payload().contains("\"approved\":true"));
+        assertTrue(message.payload().contains("\"targetType\":\"TEMPLATE\""));
     }
 
     @Test
@@ -258,6 +264,114 @@ class AuditServiceTest {
                 () -> service.offlineTemplate(34L, 1L, "ADMIN"));
 
         assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("教练提交资质：生成工单，状态 PENDING 并挂上工单号")
+    void coachSubmitsQualification() {
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", null, 0, null, null));
+
+        var vo = service.submitCoachQualification(5L, 5L, "COACH", "NSCA-CPT", 3, "三年带练经验");
+
+        assertEquals("PENDING", vo.status());
+        assertEquals(1, taskRepository.tasks.size());
+        assertEquals("COACH", taskRepository.tasks.get(0).targetType().name());
+        assertTrue(coachGateway.byId(5L).auditTaskId() != null, "提交后必须挂上工单号");
+    }
+
+    @Test
+    @DisplayName("提交别人的资质：403")
+    void coachSubmitsOthersQualificationForbidden() {
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", null, 0, null, null));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.submitCoachQualification(5L, 9L, "COACH", "NSCA-CPT", 3, null));
+
+        assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        assertEquals(0, taskRepository.tasks.size());
+    }
+
+    @Test
+    @DisplayName("资质已通过再提交：409")
+    void coachAlreadyActiveConflicts() {
+        coachGateway.put(new CoachBrief(5L, "李强", "ACTIVE", "NSCA-CPT", 3, null, 8L));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.submitCoachQualification(5L, 5L, "COACH", "NSCA-CPT", 3, null));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("审核中重复提交：409（不能刷工单）")
+    void coachUnderReviewConflicts() {
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", "NSCA-CPT", 3, null, 8L));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.submitCoachQualification(5L, 5L, "COACH", "ACE", 3, null));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+        assertEquals(0, taskRepository.tasks.size());
+    }
+
+    @Test
+    @DisplayName("资质证明留空：400（不产生工单）")
+    void coachQualificationRequiresCertification() {
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", null, 0, null, null));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.submitCoachQualification(5L, 5L, "COACH", "   ", 3, null));
+
+        assertEquals(ErrorCode.PARAM_INVALID, ex.getErrorCode());
+        assertEquals(0, taskRepository.tasks.size());
+    }
+
+    @Test
+    @DisplayName("资质审核通过：教练转 ACTIVE，并给本人发事件")
+    void approveCoachQualification() {
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", null, 0, null, null));
+        service.submitCoachQualification(5L, 5L, "COACH", "NSCA-CPT", 3, null);
+
+        service.decide(taskRepository.tasks.get(0).id(), 1L, true, "材料齐全");
+
+        assertEquals("ACTIVE", coachGateway.byId(5L).status());
+        assertEquals(1, outboxRepository.messages.size());
+        String payload = outboxRepository.messages.get(0).payload();
+        assertTrue(payload.contains("\"targetType\":\"COACH\""));
+        assertTrue(payload.contains("\"ownerId\":5"));
+    }
+
+    @Test
+    @DisplayName("资质被驳回：状态 REJECTED，理由可从「我的资质」读到")
+    void rejectCoachQualificationKeepsReason() {
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", null, 0, null, null));
+        service.submitCoachQualification(5L, 5L, "COACH", "NSCA-CPT", 3, null);
+
+        service.decide(taskRepository.tasks.get(0).id(), 1L, false, "证书照片不清晰");
+
+        assertEquals("REJECTED", coachGateway.byId(5L).status());
+        var mine = service.myQualification(5L, false);
+        assertEquals("REJECTED", mine.status());
+        assertEquals("证书照片不清晰", mine.reviewComment());
+        assertTrue(mine.canSubmit(), "被驳回后应允许重新提交");
+    }
+
+    @Test
+    @DisplayName("队列里混排两类对象：模板按名字、教练按「教练资质 · N 年」")
+    void queueShowsBothTargetTypes() {
+        templateGateway.put(new TemplateBrief(10L, 5L, "PENDING", 1, "推拉腿", "TONE", 3));
+        taskRepository.tasks.add(new AuditTask(1L, AuditTargetType.TEMPLATE, 10L,
+                AuditStatus.PENDING, null, null, LocalDateTime.now(), null));
+        coachGateway.put(new CoachBrief(5L, "李强", "PENDING", "NSCA-CPT", 3, null, 2L));
+        taskRepository.tasks.add(new AuditTask(2L, AuditTargetType.COACH, 5L,
+                AuditStatus.PENDING, null, null, LocalDateTime.now(), null));
+
+        var queue = service.queue();
+
+        assertEquals(2, queue.size());
+        assertEquals("推拉腿", queue.get(0).title());
+        assertEquals("李强", queue.get(1).title());
+        assertTrue(queue.get(1).subtitle().startsWith("教练资质"));
     }
 
     @Test
@@ -393,6 +507,43 @@ class AuditServiceTest {
             templates.put(templateId, new TemplateBrief(old.id(), old.ownerId(), "OFFLINE",
                     old.version(), old.name(), old.goal(), old.daysPerWeek()));
             return true;
+        }
+    }
+
+    private static class FakeCoachGateway implements CoachGateway {
+
+        private final Map<Long, CoachBrief> coaches = new HashMap<>();
+
+        void put(CoachBrief brief) {
+            coaches.put(brief.coachId(), brief);
+        }
+
+        CoachBrief byId(Long id) {
+            return coaches.get(id);
+        }
+
+        @Override
+        public Optional<CoachBrief> find(Long coachId) {
+            return Optional.ofNullable(coaches.get(coachId));
+        }
+
+        @Override
+        public boolean submit(Long coachId, Long auditTaskId, String certifications, int years, String intro) {
+            CoachBrief old = coaches.get(coachId);
+            if (old == null || !("REJECTED".equals(old.status()) || "PENDING".equals(old.status()))) {
+                return false;
+            }
+            coaches.put(coachId, new CoachBrief(coachId, old.realName(), "PENDING",
+                    certifications, years, intro, auditTaskId));
+            return true;
+        }
+
+        @Override
+        public void applyDecision(Long coachId, boolean approved) {
+            CoachBrief old = coaches.get(coachId);
+            coaches.put(coachId, new CoachBrief(coachId, old.realName(),
+                    approved ? "ACTIVE" : "REJECTED", old.certifications(), old.years(),
+                    old.intro(), old.auditTaskId()));
         }
     }
 
