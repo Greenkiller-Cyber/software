@@ -671,6 +671,165 @@ paths:
         '200': {$ref: '#/components/responses/Ok'}
         '403': {$ref: '#/components/responses/Forbidden'}
 
+  /api/v1/coach/requests:
+    post:
+      operationId: createCoachRequest
+      tags: [coach]
+      summary: 发起带训 / 答疑申请（FR-20，无支付）
+      description: |
+        这是唯一一条「学员发起、教练响应」的流程。规则刻意收紧：
+
+        - **必须先授权该教练**（`t_coach_authorization` 为 ACTIVE），否则 403 ——
+          没有授权就发申请，等于绕过学员自己的隐私开关；
+        - 待处理申请最多 3 条（409），否则重复点击就能把教练收件箱刷满；
+        - 带训预约必须给 `preferredDate`，且不能早于今天；
+        - 落库后立即写一条 Outbox 事件（`notify.coach.request`）通知教练。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coachId, type, title, content]
+              properties:
+                coachId: {type: integer, format: int64}
+                type: {type: string, enum: [TRAINING, QA], description: 带训预约 / 答疑}
+                title: {type: string, maxLength: 80}
+                content: {type: string, maxLength: 500}
+                preferredDate: {type: string, format: date, nullable: true, description: 带训必填}
+      responses:
+        '200':
+          description: 创建成功，状态为 PENDING
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/CoachRequest'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/coach/requests/mine:
+    get:
+      operationId: listMyCoachRequests
+      tags: [coach]
+      summary: 我发起的申请（学员视角）
+      responses:
+        '200':
+          description: 按创建时间倒序，最多 50 条
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/CoachRequest'}
+
+  /api/v1/coach/requests/inbox:
+    get:
+      operationId: listCoachRequestInbox
+      tags: [coach]
+      summary: 发给我的申请（教练视角）
+      responses:
+        '200':
+          description: 按创建时间倒序，最多 50 条
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/CoachRequest'}
+
+  /api/v1/coach/requests/{requestId}/accept:
+    post:
+      operationId: acceptCoachRequest
+      tags: [coach]
+      summary: 接单（PENDING → ACCEPTED）
+      description: |
+        只有被申请的教练能操作（403）。状态流转用带条件的 UPDATE（`WHERE status = 'PENDING'`）：
+        两个人同时点「接单」只有一个成功，另一个拿到 409 —— 不靠「先查后写」。
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 接单后的申请
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/CoachRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/coach/requests/{requestId}/complete:
+    post:
+      operationId: completeCoachRequest
+      tags: [coach]
+      summary: 完成并回复（ACCEPTED → COMPLETED）
+      description: |
+        必须先接单（未接单直接完成 409），且回复不能为空 —— 「已完成」却不给任何说法，
+        对学员来说等于申请石沉大海。
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reply]
+              properties:
+                reply: {type: string, maxLength: 500}
+      responses:
+        '200':
+          description: 完成后的申请（含 reply）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/CoachRequest'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/coach/requests/{requestId}/cancel:
+    post:
+      operationId: cancelCoachRequest
+      tags: [coach]
+      summary: 撤回申请（PENDING / ACCEPTED → CANCELLED）
+      description: 只有发起人能撤回（403）；终态（COMPLETED / CANCELLED）再撤 409。
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 撤回后的申请
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/CoachRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/coach/comments:
     post:
       operationId: createCoachComment
@@ -852,6 +1011,25 @@ components:
       bearerFormat: JWT
 
   schemas:
+    CoachRequest:
+      type: object
+      description: 带训 / 答疑申请（FR-20）
+      properties:
+        id: {type: integer, format: int64}
+        memberId: {type: integer, format: int64}
+        coachId: {type: integer, format: int64}
+        type: {type: string, enum: [TRAINING, QA]}
+        typeLabel: {type: string}
+        title: {type: string}
+        content: {type: string}
+        preferredDate: {type: string, format: date, nullable: true}
+        status: {type: string, enum: [PENDING, ACCEPTED, COMPLETED, CANCELLED]}
+        statusLabel: {type: string}
+        reply: {type: string, nullable: true}
+        decidedAt: {type: string, format: date-time, nullable: true}
+        finishedAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+
     SessionNote:
       type: object
       description: 训练笔记与照片（FR-16）

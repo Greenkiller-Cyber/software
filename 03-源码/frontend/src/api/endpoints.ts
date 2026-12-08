@@ -1,6 +1,7 @@
 import http from '@/api/client'
 import type {
   AdminOverviewVO,
+  CoachRequestVO,
   MuscleBalanceVO,
   SessionNoteVO,
   BadgeVO,
@@ -37,6 +38,39 @@ export function fetchMe() {
 }
 
 /** 动作列表，可按肌群/器械过滤 */
+/** 带训 / 答疑申请（FR-20） */
+export function createCoachRequest(payload: {
+  coachId: number
+  type: 'TRAINING' | 'QA'
+  title: string
+  content: string
+  preferredDate?: string | null
+}) {
+  return http.post<CoachRequestVO>('/coach/requests', payload).then((r) => r.data)
+}
+
+export function fetchMyCoachRequests() {
+  return http.get<CoachRequestVO[]>('/coach/requests/mine').then((r) => r.data)
+}
+
+export function fetchCoachRequestInbox() {
+  return http.get<CoachRequestVO[]>('/coach/requests/inbox').then((r) => r.data)
+}
+
+export function acceptCoachRequest(requestId: number) {
+  return http.post<CoachRequestVO>(`/coach/requests/${requestId}/accept`).then((r) => r.data)
+}
+
+export function completeCoachRequest(requestId: number, reply: string) {
+  return http
+    .post<CoachRequestVO>(`/coach/requests/${requestId}/complete`, { reply })
+    .then((r) => r.data)
+}
+
+export function cancelCoachRequest(requestId: number) {
+  return http.post<CoachRequestVO>(`/coach/requests/${requestId}/cancel`).then((r) => r.data)
+}
+
 /** 训练笔记（FR-16）：没写过时返回空对象，不抛 404 */
 export function fetchSessionNote(sessionId: number) {
   return http.get<SessionNoteVO>(`/sessions/${sessionId}/note`).then((r) => r.data)

@@ -12,5 +12,8 @@ public enum NotificationType {
     AUDIT,
     COMMENT,
     /** 徽章获得（FR-27）：奖励类通知，与训练报告分开，前端可单独配图标。 */
-    BADGE
+    BADGE,
+
+    /** 带训 / 答疑申请的流转（FR-20）：接单、完成、撤回，收件人见载荷里的 userId。 */
+    REQUEST
 }

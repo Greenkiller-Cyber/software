@@ -130,6 +130,9 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 全部已读 | `POST /api/v1/notifications/read-all` | 返回实际更新条数 |
 | 我的授权列表 | `GET /api/v1/coach/authorizations` | 仅 MEMBER；含已收回/已过期，`valid` 服务端算 |
 | 教练名录 | `GET /api/v1/coaches` | 只列已通过资质审核（`ACTIVE`）的教练 |
+| 发起申请 | `POST /api/v1/coach/requests` | 带训/答疑；未授权 403、待处理≤3 |
+| 教练收件箱 | `GET /api/v1/coach/requests/{inbox,mine}` | 教练看收到的、学员看发起的 |
+| 接单 / 完成 / 撤回 | `POST /api/v1/coach/requests/{id}/{accept,complete,cancel}` | 条件 UPDATE 流转，冲突 409 |
 | 训练笔记 | `GET/PUT /api/v1/sessions/{id}/note` | 1:1 覆盖写；空对象代替 404 |
 | 上传照片 | `POST /api/v1/sessions/{id}/photos` | multipart `file`；≤5MB / ≤5 张 |
 | 肌群平衡 | `GET /api/v1/stats/muscle-balance` | 六肌群占比 + 偏差提示 |
@@ -174,7 +177,7 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | **165 个用例 / 21 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 81.0%（application + domain） |
+| 单元测试 | ✅ | **177 个用例 / 22 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 80.6%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql` + 增量 `V6~V8` 在 MySQL 8.0.45 上建成 **20 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -206,6 +209,7 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 审核结果通知 | ✅ | 决策 → `t_outbox(notify.audit.result)` → 中继 → 站内信（驳回带理由）；模板与教练资质共用，按 `targetType` 分派文案 |
 | 教练资质审核（FR-17） | ✅ | 教练提交 → 待审队列（与模板混排）→ 通过转 `ACTIVE`（进入教练名录）/ 驳回留理由；重复提交 409、会员调用 403 |
 | 成就徽章（FR-27） | ✅ | 6 条规则（首练 / 十次 / 10 吨 / 50 吨 / 连击 7 天 / 覆盖 6 肌群），训练结束自动结算；首次训练即得 3 枚并发 3 条 `BADGE` 通知 |
+| 带训 / 答疑申请（FR-20） | ✅ | 四态状态机（申请→接单→完成/撤回），必须先授权、待处理≤3、条件 UPDATE 防并发 |
 | 训练笔记与照片（FR-16） | ✅ | 1:1 笔记表 + multipart 上传（JPG/PNG/WebP ≤5MB ≤5 张），落 `uploads/` 由 `/files/**` 提供 |
 | 肌群平衡（FR-22） | ✅ | 六肌群组数占比 + 均分基准偏差 + 可执行提示；基准随数据返回 |
 | 示范素材（FR-06） | ✅ | `tips` 要领 + `demoUrl` 示范地址 |
@@ -460,4 +464,4 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 **165 个 / 21 个测试类** ✅）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **177 个 / 22 个测试类** ✅）

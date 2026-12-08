@@ -9,6 +9,7 @@ import com.fitmate.coach.domain.CommentAddedEvent;
 import com.fitmate.notify.application.AuditNotifier;
 import com.fitmate.notify.application.BadgeNotifier;
 import com.fitmate.notify.application.CommentNotifier;
+import com.fitmate.notify.application.RequestNotifier;
 import com.fitmate.notify.application.SessionNotifier;
 import com.fitmate.stats.application.BadgeAwarder;
 import com.fitmate.stats.application.DailyStatAggregator;
@@ -50,11 +51,12 @@ public class EventRouter {
     private final BadgeAwarder badgeAwarder;
     private final BadgeNotifier badgeNotifier;
     private final CommentNotifier commentNotifier;
+    private final RequestNotifier requestNotifier;
 
     public EventRouter(ObjectMapper objectMapper, DailyStatAggregator dailyStatAggregator,
                        SessionNotifier sessionNotifier, AuditNotifier auditNotifier,
                        BadgeAwarder badgeAwarder, BadgeNotifier badgeNotifier,
-                       CommentNotifier commentNotifier) {
+                       CommentNotifier commentNotifier, RequestNotifier requestNotifier) {
         this.objectMapper = objectMapper;
         this.dailyStatAggregator = dailyStatAggregator;
         this.sessionNotifier = sessionNotifier;
@@ -62,6 +64,7 @@ public class EventRouter {
         this.badgeAwarder = badgeAwarder;
         this.badgeNotifier = badgeNotifier;
         this.commentNotifier = commentNotifier;
+        this.requestNotifier = requestNotifier;
     }
 
     public void route(String eventType, String payload) {
@@ -76,12 +79,30 @@ public class EventRouter {
             }
             case AuditDecidedEvent.TYPE ->
                     auditNotifier.onAuditDecided(read(payload, AuditDecidedEvent.class));
+            // 通用的一对一通知：载荷里带 userId，用于带训/答疑申请的接单与完成（FR-20）
+            case "notify.coach.request" -> requestNotifier.onRequestChanged(eventIdOf(payload), payload);
             case BadgeEarnedEvent.TYPE ->
                     badgeNotifier.onBadgeEarned(read(payload, BadgeEarnedEvent.class));
             case CommentAddedEvent.TYPE ->
                     commentNotifier.onCommentAdded(read(payload, CommentAddedEvent.class));
             default -> log.warn("未注册的事件类型 {}，已忽略", eventType);
         }
+    }
+
+    /**
+     * 从载荷里取事件 ID：一对一通知类事件（如 `notify.coach.request`）没有独立的领域事件类，
+     * 事件 ID 由生产者在载荷里生成。缺失时退化为载荷哈希 —— 至少能挡住"同一载荷重复消费"。
+     */
+    private String eventIdOf(String payload) {
+        try {
+            String id = objectMapper.readTree(payload).path("eventId").asText(null);
+            if (id != null && !id.isBlank()) {
+                return id;
+            }
+        } catch (Exception e) {
+            log.warn("事件 ID 解析失败，降级为载荷哈希", e);
+        }
+        return Integer.toHexString(payload.hashCode());
     }
 
     private <T> T read(String payload, Class<T> type) {

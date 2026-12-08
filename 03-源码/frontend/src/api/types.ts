@@ -23,6 +23,24 @@ export interface MeInfo {
 }
 
 /** 动作，与 ExerciseVO 对应 */
+/** 带训 / 答疑申请（FR-20） */
+export interface CoachRequestVO {
+  id: number
+  memberId: number
+  coachId: number
+  type: 'TRAINING' | 'QA'
+  typeLabel: string
+  title: string
+  content: string
+  preferredDate: string | null
+  status: 'PENDING' | 'ACCEPTED' | 'COMPLETED' | 'CANCELLED'
+  statusLabel: string
+  reply: string | null
+  decidedAt: string | null
+  finishedAt: string | null
+  createdAt: string
+}
+
 /** 训练笔记与照片（FR-16） */
 export interface SessionNoteVO {
   sessionId: number

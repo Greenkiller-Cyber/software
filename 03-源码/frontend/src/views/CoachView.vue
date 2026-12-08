@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createComment, fetchCoachComments, fetchCoachMembers, fetchMemberSummary } from '@/api/endpoints'
-import type { CoachCommentVO, CoachMemberVO, MemberSummaryVO } from '@/api/types'
+import {
+  acceptCoachRequest,
+  completeCoachRequest,
+  createComment,
+  fetchCoachComments,
+  fetchCoachMembers,
+  fetchCoachRequestInbox,
+  fetchMemberSummary,
+} from '@/api/endpoints'
+import type { CoachCommentVO, CoachMemberVO, CoachRequestVO, MemberSummaryVO } from '@/api/types'
 import TonnageChart from '@/components/TonnageChart.vue'
 
 const loading = ref(false)
@@ -101,7 +109,68 @@ async function openSummary(member: CoachMemberVO) {
   }
 }
 
-onMounted(load)
+// ---------------- 带训 / 答疑收件箱（FR-20） ----------------
+const inbox = ref<CoachRequestVO[]>([])
+const inboxLoading = ref(false)
+const replyVisible = ref(false)
+const replySaving = ref(false)
+const replyTarget = ref<CoachRequestVO | null>(null)
+const replyText = ref('')
+
+const pendingCount = computed(() => inbox.value.filter((r) => r.status === 'PENDING').length)
+
+async function loadInbox() {
+  inboxLoading.value = true
+  try {
+    inbox.value = await fetchCoachRequestInbox()
+  } catch {
+    inbox.value = []
+  } finally {
+    inboxLoading.value = false
+  }
+}
+
+async function accept(row: CoachRequestVO) {
+  try {
+    await acceptCoachRequest(row.id)
+    ElMessage.success('已接单，学员会收到站内信')
+  } catch (e: any) {
+    // 409 = 状态已经变了（可能学员刚撤回），文案由后端给出
+    ElMessage.error(e?.response?.data?.message ?? '接单失败')
+  } finally {
+    await loadInbox()
+  }
+}
+
+function openReply(row: CoachRequestVO) {
+  replyTarget.value = row
+  replyText.value = ''
+  replyVisible.value = true
+}
+
+async function submitReply() {
+  if (!replyTarget.value) return
+  if (!replyText.value.trim()) {
+    ElMessage.warning('请填写回复内容')
+    return
+  }
+  replySaving.value = true
+  try {
+    await completeCoachRequest(replyTarget.value.id, replyText.value.trim())
+    ElMessage.success('已完成，学员会看到回复')
+    replyVisible.value = false
+    await loadInbox()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message ?? '提交失败')
+  } finally {
+    replySaving.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  await loadInbox()
+})
 </script>
 
 <template>
@@ -143,7 +212,44 @@ onMounted(load)
       </el-table>
     </div>
 
-    <div v-else class="fm-card empty-card">
+    <div class="fm-card inbox">
+      <div class="inbox__head">
+        <span class="inbox__title">带训 / 答疑申请</span>
+        <el-tag v-if="pendingCount" type="warning" effect="light">{{ pendingCount }} 条待接单</el-tag>
+        <el-tag v-else type="info" effect="plain">暂无待处理</el-tag>
+      </div>
+      <el-table v-loading="inboxLoading" :data="inbox" size="small" empty-text="还没有学员申请">
+        <el-table-column prop="title" label="标题" min-width="140" />
+        <el-table-column prop="typeLabel" label="类型" width="90" />
+        <el-table-column prop="content" label="说明" min-width="200" show-overflow-tooltip />
+        <el-table-column label="期望日期" width="110">
+          <template #default="{ row }">{{ row.preferredDate ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag
+              :type="row.status === 'PENDING' ? 'warning' : row.status === 'COMPLETED' ? 'success' : 'info'"
+              effect="light"
+            >
+              {{ row.statusLabel }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'PENDING'" link type="primary" @click="accept(row)">
+              接单
+            </el-button>
+            <el-button v-else-if="row.status === 'ACCEPTED'" link type="success" @click="openReply(row)">
+              完成并回复
+            </el-button>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div v-if="!members.length" class="fm-card empty-card">
       <h3 class="empty-card__title">还没有学员授权给你</h3>
       <p class="empty-card__desc">
         学员在自己的账号里发起授权后，这里就会出现。教练无权自助添加学员 ——
@@ -217,6 +323,22 @@ onMounted(load)
       </div>
     </el-drawer>
 
+    <el-dialog v-model="replyVisible" title="完成并回复" width="500px">
+      <p class="inbox__target">{{ replyTarget?.title }}</p>
+      <el-input
+        v-model="replyText"
+        type="textarea"
+        :rows="4"
+        maxlength="500"
+        show-word-limit
+        placeholder="给出具体建议：换成什么动作、重量怎么调、下次注意什么"
+      />
+      <template #footer>
+        <el-button @click="replyVisible = false">取消</el-button>
+        <el-button type="primary" :loading="replySaving" @click="submitReply">提交</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="commentVisible" title="写点评" width="520px">
       <el-form label-width="92px">
         <el-form-item label="点评对象">
@@ -255,6 +377,26 @@ onMounted(load)
 </template>
 
 <style scoped>
+.inbox {
+  margin-top: 16px;
+}
+
+.inbox__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.inbox__title {
+  font-weight: 600;
+}
+
+.inbox__target {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+
 .comments {
   margin-top: 20px;
   border-top: 1px solid var(--border, #ebeef5);
