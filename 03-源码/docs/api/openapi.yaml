@@ -363,6 +363,112 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
 
+  /api/v1/sessions/{sessionId}/note:
+    get:
+      operationId: getSessionNote
+      tags: [execution]
+      summary: 读取训练笔记（FR-16）
+      description: |
+        没写过笔记时返回空对象（`note` 为 null、`photoUrls` 为空数组），**不返回 404** ——
+        "还没写"是正常状态，前端不该为它写一个异常分支。
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 笔记（可能为空）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/SessionNote'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: saveSessionNote
+      tags: [execution]
+      summary: 保存训练笔记与照片清单（FR-16）
+      description: |
+        整体覆盖写入：照片的增删都在 `photoUrls` 数组里体现，不单独提供"删除某一张"的接口。
+
+        约束：
+
+        - 正文 ≤ 500 字（DDL 的 `VARCHAR(500)` 与应用层校验是同一个数字）；
+        - 照片 ≤ 5 张，且地址必须以 `/files/` 开头 —— 只接受本站上传接口返回的地址，
+          否则静态资源映射会变成"任意 URL 代理"；
+        - 会话未结束也可以写（练到一半记一句"今天状态差"是真实需求）。
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: {type: string, maxLength: 500, nullable: true}
+                photoUrls:
+                  type: array
+                  maxItems: 5
+                  items: {type: string, maxLength: 255}
+      responses:
+        '200':
+          description: 保存后的笔记
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/SessionNote'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/sessions/{sessionId}/photos:
+    post:
+      operationId: uploadSessionPhoto
+      tags: [execution]
+      summary: 上传一张训练照片（FR-16）
+      description: |
+        `multipart/form-data`，字段名 `file`。只收 JPG / PNG / WebP，单张 ≤ 5MB，每个会话最多 5 张。
+
+        落盘规则：`{fitmate.upload-dir}/session-{id}/{uuid}.{ext}`，文件名用 UUID 而不是原始文件名 ——
+        原始名可能带路径分隔符，既是路径穿越风险，也让 Nginx/浏览器更难处理。
+        返回 `/files/...` 相对地址，由静态资源映射对外提供。
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '200':
+          description: 追加后的笔记（含全部照片地址）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/SessionNote'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/sessions/{sessionId}/finish:
     post:
       operationId: finishSession
@@ -376,6 +482,40 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/stats/muscle-balance:
+    get:
+      operationId: getMuscleBalance
+      tags: [stats]
+      summary: 肌群平衡分析（FR-22）
+      description: |
+        六个肌群的组数分布 + 偏差提示。三个刻意的设计：
+
+        - **没练的肌群也返回**（`sets = 0`），否则用户看不出"我从来没练腿"；
+        - **占比按组数算，不按容量** —— 容量受重量影响，大肌群天然更重，组数才近似"投入了多少"；
+        - **基准跟着数据一起返回**（`baseline` 字段）：基准是"六肌群均分"，这是工程上的可用基准，
+          不是训练学标准，所以不能说成"你的胸练多了"却不给依据。
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: {type: string, format: date}
+          description: 起始日期，缺省为近 4 周
+        - name: to
+          in: query
+          required: false
+          schema: {type: string, format: date}
+          description: 结束日期，缺省为今天；与 from 跨度 ≤ 180 天
+      responses:
+        '200':
+          description: 肌群平衡结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/MuscleBalance'}
+        '400': {$ref: '#/components/responses/BadRequest'}
 
   /api/v1/stats/tonnage:
     get:
@@ -712,6 +852,51 @@ components:
       bearerFormat: JWT
 
   schemas:
+    SessionNote:
+      type: object
+      description: 训练笔记与照片（FR-16）
+      properties:
+        sessionId: {type: integer, format: int64}
+        note: {type: string, nullable: true, maxLength: 500}
+        photoUrls:
+          type: array
+          maxItems: 5
+          items: {type: string}
+        createdAt: {type: string, format: date-time, nullable: true}
+        updatedAt: {type: string, format: date-time, nullable: true}
+
+    MuscleBalance:
+      type: object
+      description: 肌群平衡（FR-22）
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        totalSets: {type: integer}
+        totalTonnage: {type: number}
+        balanceIndex:
+          type: number
+          nullable: true
+          description: 最强/最弱肌群的组数比；有数据的肌群少于 2 个时为 null
+        groups:
+          type: array
+          description: 固定 6 个肌群，按组数降序；没练的也在（sets=0）
+          items:
+            type: object
+            properties:
+              muscle: {type: string, enum: [CHEST, BACK, LEGS, SHOULDER, ARMS, CORE]}
+              label: {type: string}
+              sets: {type: integer}
+              tonnage: {type: number}
+              share: {type: number, description: 组数占比（%），一位小数}
+              level: {type: string, enum: [UNDER, BALANCED, OVER, NO_DATA]}
+              reason: {type: string}
+        advice:
+          type: array
+          items: {type: string}
+        baseline:
+          type: string
+          description: 基准说明，随数据返回，避免被误当成运动科学标准
+
     Result:
       type: object
       description: 统一响应包装

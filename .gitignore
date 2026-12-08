@@ -11,6 +11,10 @@ desktop.ini
 
 # ---- Node.js ----
 node_modules/
+
+# 训练照片上传目录（运行时数据，见 FR-16）
+03-源码/backend/uploads/
+uploads/
 .tmp/
 dist/
 build/

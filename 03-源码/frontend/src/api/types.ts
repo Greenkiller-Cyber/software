@@ -23,6 +23,37 @@ export interface MeInfo {
 }
 
 /** 动作，与 ExerciseVO 对应 */
+/** 训练笔记与照片（FR-16） */
+export interface SessionNoteVO {
+  sessionId: number
+  note: string | null
+  photoUrls: string[]
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+/** 肌群平衡（FR-22） */
+export interface MuscleBalanceGroup {
+  muscle: string
+  label: string
+  sets: number
+  tonnage: number
+  share: number
+  level: 'UNDER' | 'BALANCED' | 'OVER' | 'NO_DATA'
+  reason: string
+}
+
+export interface MuscleBalanceVO {
+  from: string
+  to: string
+  totalSets: number
+  totalTonnage: number
+  balanceIndex: number | null
+  groups: MuscleBalanceGroup[]
+  advice: string[]
+  baseline: string
+}
+
 export interface Exercise {
   id: number
   name: string
@@ -31,6 +62,8 @@ export interface Exercise {
   equipment: string
   equipmentLabel: string
   tips: string | null
+  /** 示范素材地址（图片/GIF/短视频），可空 —— FR-06 */
+  demoUrl: string | null
 }
 
 export type SessionStatus = 'ONGOING' | 'FINISHED'

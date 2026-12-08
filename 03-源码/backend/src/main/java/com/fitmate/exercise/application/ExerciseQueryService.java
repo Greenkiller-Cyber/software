@@ -49,7 +49,8 @@ public class ExerciseQueryService {
                 e.equipment() == null ? null : e.equipment().name(),
                 e.equipment() == null ? null : e.equipment().getLabel(),
                 e.difficulty(),
-                e.tips()
+                e.tips(),
+                e.demoUrl()
         );
     }
 }

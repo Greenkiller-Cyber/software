@@ -1,6 +1,8 @@
 import http from '@/api/client'
 import type {
   AdminOverviewVO,
+  MuscleBalanceVO,
+  SessionNoteVO,
   BadgeVO,
   CoachCommentVO,
   AuditQueueItemVO,
@@ -35,6 +37,35 @@ export function fetchMe() {
 }
 
 /** 动作列表，可按肌群/器械过滤 */
+/** 训练笔记（FR-16）：没写过时返回空对象，不抛 404 */
+export function fetchSessionNote(sessionId: number) {
+  return http.get<SessionNoteVO>(`/sessions/${sessionId}/note`).then((r) => r.data)
+}
+
+export function saveSessionNote(
+  sessionId: number,
+  payload: { note: string | null; photoUrls: string[] },
+) {
+  return http.put<SessionNoteVO>(`/sessions/${sessionId}/note`, payload).then((r) => r.data)
+}
+
+export function uploadSessionPhoto(sessionId: number, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return http
+    .post<SessionNoteVO>(`/sessions/${sessionId}/photos`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    .then((r) => r.data)
+}
+
+/** 肌群平衡（FR-22） */
+export function fetchMuscleBalance(params: { from?: string; to?: string } = {}) {
+  return http
+    .get<MuscleBalanceVO>('/stats/muscle-balance', { params })
+    .then((r) => r.data)
+}
+
 export function fetchExercises(params: { muscleGroup?: string; equipment?: string } = {}) {
   return http.get<never, Exercise[]>('/v1/exercises', { params })
 }

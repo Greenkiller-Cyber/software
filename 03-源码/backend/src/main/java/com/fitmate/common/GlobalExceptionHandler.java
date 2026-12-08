@@ -8,6 +8,9 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -79,6 +82,25 @@ public class GlobalExceptionHandler {
         log.warn("路径不存在：{}", ex.getResourcePath());
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(Result.fail(ErrorCode.NOT_FOUND, "接口不存在：" + ex.getResourcePath()));
+    }
+
+    /**
+     * 上传相关错误一律 400：少了 file 部分、文件超过容器上限、multipart 格式坏了。
+     *
+     * <p>这几种情况默认都会落到兜底的 500 —— 但它们是**客户端**的问题（前端传错字段、用户选了超大文件），
+     * 报 500 会让排查方向直接跑偏。本轮就遇到：multipart 拼错时返回 500「服务器内部错误」。
+     */
+    @ExceptionHandler({MissingServletRequestPartException.class,
+            MaxUploadSizeExceededException.class,
+            MultipartException.class})
+    public ResponseEntity<Result<Void>> handleMultipart(Exception ex) {
+        log.warn("上传请求有误：{}", ex.getMessage());
+        String message = ex instanceof MissingServletRequestPartException part
+                ? "缺少文件字段：" + part.getRequestPartName()
+                : ex instanceof MaxUploadSizeExceededException
+                ? "文件超过单次上传上限（10MB）"
+                : "上传请求格式有误";
+        return ResponseEntity.badRequest().body(Result.fail(ErrorCode.PARAM_INVALID, message));
     }
 
     @ExceptionHandler(Exception.class)

@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: fitmate-backend
+  servlet:
+    multipart:
+      # 领域层限制单张 5MB；这里给到 10MB 是**故意的宽松**：
+      # 若容器先于业务层拒绝，用户只能看到"上传失败"，看不到"照片不能超过 5MB"。
+      max-file-size: 10MB
+      max-request-size: 12MB
   datasource:
     # 本地/Docker 环境通过环境变量覆盖，避免密码入库
     url: ${DB_URL:jdbc:mysql://localhost:3306/fitmate?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
@@ -74,3 +80,6 @@ fitmate:
     # 轮询间隔与首次延迟：演示时 1–2 秒内即可看到统计更新
     poll-ms: ${OUTBOX_POLL_MS:1000}
     initial-delay-ms: ${OUTBOX_INITIAL_DELAY_MS:2000}
+  # 训练照片（FR-16）。单机部署时落本地磁盘，由 /files/** 静态映射对外提供（见图 7-1）。
+  # 换对象存储时只替换 PhotoStoragePort 的实现，这里改成一个目录前缀即可。
+  upload-dir: ${UPLOAD_DIR:./uploads}

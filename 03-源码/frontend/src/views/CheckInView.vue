@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchExercises, finishSession, recordSet, startSession } from '@/api/endpoints'
+import {
+  fetchExercises,
+  fetchSessionNote,
+  finishSession,
+  recordSet,
+  saveSessionNote,
+  startSession,
+  uploadSessionPhoto,
+} from '@/api/endpoints'
 import type { Exercise, SessionVO } from '@/api/types'
 
 interface LocalSet {
@@ -23,6 +31,68 @@ const records = ref<LocalSet[]>([])
 const starting = ref(false)
 const submitting = ref(false)
 const finishing = ref(false)
+
+// ---------------- 训练笔记与照片（FR-16） ----------------
+const noteText = ref('')
+const notePhotos = ref<string[]>([])
+const noteSaving = ref(false)
+const noteUploading = ref(false)
+const noteSessionId = ref<number | null>(null)
+
+/** 笔记挂在哪次会话上：练的过程中挂当前会话，结束后挂刚结束的那次 */
+const noteTargetId = computed(() => active.value?.id ?? noteSessionId.value)
+
+async function loadNote(sessionId: number) {
+  try {
+    const note = await fetchSessionNote(sessionId)
+    noteText.value = note.note ?? ''
+    notePhotos.value = note.photoUrls ?? []
+  } catch {
+    noteText.value = ''
+    notePhotos.value = []
+  }
+}
+
+async function handleSaveNote() {
+  const id = noteTargetId.value
+  if (!id) return
+  noteSaving.value = true
+  try {
+    const note = await saveSessionNote(id, {
+      note: noteText.value.trim() || null,
+      photoUrls: notePhotos.value,
+    })
+    noteText.value = note.note ?? ''
+    notePhotos.value = note.photoUrls ?? []
+    ElMessage.success('笔记已保存')
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message ?? '保存失败')
+  } finally {
+    noteSaving.value = false
+  }
+}
+
+/** 走自己的上传接口，不用 el-upload 的默认 POST —— 需要带 JWT 与自定义路径 */
+async function handleUpload(options: any) {
+  const id = noteTargetId.value
+  if (!id) return
+  noteUploading.value = true
+  try {
+    const note = await uploadSessionPhoto(id, options.file)
+    notePhotos.value = note.photoUrls ?? []
+    ElMessage.success('照片已上传')
+    options.onSuccess?.(note)
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.message ?? '上传失败')
+    options.onError?.(e)
+  } finally {
+    noteUploading.value = false
+  }
+}
+
+function removePhoto(url: string) {
+  notePhotos.value = notePhotos.value.filter((u) => u !== url)
+}
 
 const form = reactive({
   exerciseId: null as number | null,
@@ -142,6 +212,9 @@ async function handleFinish() {
     active.value = null
     records.value = []
     persist(null)
+    // 结束后把笔记面板切到刚结束的会话，方便立刻补一句感受
+    noteSessionId.value = session.id
+    await loadNote(session.id)
   } finally {
     finishing.value = false
   }
@@ -150,6 +223,9 @@ async function handleFinish() {
 onMounted(async () => {
   restore()
   await loadExercises()
+  if (active.value) {
+    await loadNote(active.value.id)
+  }
 })
 </script>
 
@@ -274,11 +350,130 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+
+      <div class="fm-card note">
+        <div class="fm-card__head">
+          <span>训练笔记与照片</span>
+          <span class="note__count">{{ notePhotos.length }} / 5 张</span>
+        </div>
+        <div class="fm-card__body">
+          <el-input
+            v-model="noteText"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="今天状态怎么样？哪个动作卡住了？下次要改什么？"
+          />
+
+          <div class="note__photos">
+            <div v-for="url in notePhotos" :key="url" class="note__photo">
+              <img :src="url" alt="训练照片" />
+              <button type="button" class="note__remove" @click="removePhoto(url)">×</button>
+            </div>
+            <el-upload
+              v-if="notePhotos.length < 5"
+              :show-file-list="false"
+              :http-request="handleUpload"
+              accept="image/jpeg,image/png,image/webp"
+            >
+              <div class="note__add" :class="{ 'is-loading': noteUploading }">
+                {{ noteUploading ? '上传中…' : '+ 照片' }}
+              </div>
+            </el-upload>
+          </div>
+
+          <p class="note__hint">
+            支持 JPG / PNG / WebP，单张不超过 5MB。照片只登记本服务上传的地址，外部链接会被拒绝。
+          </p>
+
+          <div class="actions">
+            <el-button type="primary" :loading="noteSaving" @click="handleSaveNote">
+              保存笔记
+            </el-button>
+            <span v-if="!noteTargetId" class="note__empty">先开始一次训练才能写笔记</span>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.note {
+  margin-top: 12px;
+}
+
+.note__count {
+  font-size: 12px;
+  color: var(--fm-text-muted, #909399);
+}
+
+.note__photos {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.note__photo {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--fm-border, #ebeef5);
+}
+
+.note__photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.note__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  line-height: 1;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.note__add {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border: 1px dashed var(--fm-border, #dcdfe6);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--fm-text-muted, #909399);
+  cursor: pointer;
+}
+
+.note__add.is-loading {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.note__hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--fm-text-muted, #909399);
+}
+
+.note__empty {
+  font-size: 12px;
+  color: #e6a23c;
+}
+
 .start {
   display: grid;
   place-items: center;
