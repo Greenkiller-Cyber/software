@@ -67,6 +67,12 @@ const router = createRouter({
           meta: { title: '训练周报', roles: ['MEMBER'] },
         },
         {
+          path: 'badges',
+          name: 'badges',
+          component: () => import('@/views/BadgesView.vue'),
+          meta: { title: '我的徽章', roles: ['MEMBER'] },
+        },
+        {
           path: 'my-coaches',
           name: 'my-coaches',
           component: () => import('@/views/MyCoachesView.vue'),

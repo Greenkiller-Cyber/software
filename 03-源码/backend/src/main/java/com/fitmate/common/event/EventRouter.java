@@ -6,8 +6,11 @@ import com.fitmate.admin.domain.AuditDecidedEvent;
 import com.fitmate.execution.domain.SetRecordedEvent;
 import com.fitmate.execution.domain.SessionFinishedEvent;
 import com.fitmate.notify.application.AuditNotifier;
+import com.fitmate.notify.application.BadgeNotifier;
 import com.fitmate.notify.application.SessionNotifier;
+import com.fitmate.stats.application.BadgeAwarder;
 import com.fitmate.stats.application.DailyStatAggregator;
+import com.fitmate.stats.domain.BadgeEarnedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -19,14 +22,18 @@ import org.springframework.stereotype.Component;
  * 未注册的类型只记警告不抛错 —— 新事件先上线、消费者后上线是正常演进，
  * 不该让中继器因此阻塞。
  *
- * <p>当前路由表（一个事件一个消费者，互不影响）：
+ * <p>当前路由表：
  * <ul>
  *   <li>{@code stat.daily.aggregate}（组次已记录）→ 日统计聚合</li>
- *   <li>{@code notify.session.finished}（会话已结束）→ 生成训练通知</li>
- *   <li>{@code notify.audit.result}（审核已出结果）→ 给模板作者发站内信</li>
+ *   <li>{@code notify.session.finished}（会话已结束）→ ① 训练通知 ② 徽章结算（两个消费者）</li>
+ *   <li>{@code notify.audit.result}（审核已出结果）→ 给模板作者 / 教练本人发站内信</li>
+ *   <li>{@code notify.badge.earned}（徽章已获得）→ 发徽章站内信</li>
  * </ul>
- * 若将来同一事件需要多个消费者，应改为 `Map<String, List<Consumer>>`，
- * 并让每个消费者的幂等游标独立（`consume_log.consumer` 字段已支持）。
+ *
+ * <p>同一事件挂多个消费者时，在 case 里按顺序调用。**它们必须彼此独立**：
+ * 各自用不同的 `consume_log.consumer` 游标，一个失败不能影响另一个的幂等。
+ * 顺序不敏感（都只读事件、只写自己的表），因此不需要引入 `Map<String, List<Consumer>>`；
+ * 真出现"消费者之间有顺序要求"时再重构，现在重构只是把 switch 换成更绕的 switch。
  */
 @Component
 public class EventRouter {
@@ -37,23 +44,34 @@ public class EventRouter {
     private final DailyStatAggregator dailyStatAggregator;
     private final SessionNotifier sessionNotifier;
     private final AuditNotifier auditNotifier;
+    private final BadgeAwarder badgeAwarder;
+    private final BadgeNotifier badgeNotifier;
 
     public EventRouter(ObjectMapper objectMapper, DailyStatAggregator dailyStatAggregator,
-                       SessionNotifier sessionNotifier, AuditNotifier auditNotifier) {
+                       SessionNotifier sessionNotifier, AuditNotifier auditNotifier,
+                       BadgeAwarder badgeAwarder, BadgeNotifier badgeNotifier) {
         this.objectMapper = objectMapper;
         this.dailyStatAggregator = dailyStatAggregator;
         this.sessionNotifier = sessionNotifier;
         this.auditNotifier = auditNotifier;
+        this.badgeAwarder = badgeAwarder;
+        this.badgeNotifier = badgeNotifier;
     }
 
     public void route(String eventType, String payload) {
         switch (eventType) {
             case SetRecordedEvent.TYPE ->
                     dailyStatAggregator.onSetRecorded(read(payload, SetRecordedEvent.class));
-            case SessionFinishedEvent.TYPE ->
-                    sessionNotifier.onSessionFinished(read(payload, SessionFinishedEvent.class));
+            case SessionFinishedEvent.TYPE -> {
+                // 两个消费者：训练通知、徽章结算。各自幂等，顺序无关
+                SessionFinishedEvent event = read(payload, SessionFinishedEvent.class);
+                sessionNotifier.onSessionFinished(event);
+                badgeAwarder.onSessionFinished(event);
+            }
             case AuditDecidedEvent.TYPE ->
                     auditNotifier.onAuditDecided(read(payload, AuditDecidedEvent.class));
+            case BadgeEarnedEvent.TYPE ->
+                    badgeNotifier.onBadgeEarned(read(payload, BadgeEarnedEvent.class));
             default -> log.warn("未注册的事件类型 {}，已忽略", eventType);
         }
     }

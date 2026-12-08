@@ -361,6 +361,19 @@ paths:
               schema: {$ref: '#/components/schemas/Result'}
         '400': {$ref: '#/components/responses/BadRequest'}
 
+  /api/v1/badges/mine:
+    get:
+      operationId: listMyBadges
+      tags: [stats]
+      summary: 我的徽章（含未获得的进度）
+      description: |
+        徽章在训练结束时由事件自动结算，**没有手动领取接口**。
+        返回全部徽章定义：未获得的带 `current / target / unit`，前端直接画进度条。
+        `ruleAvailable = false` 表示库里有这个徽章但代码没有对应规则（先上线文案的场景）。
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
   /api/v1/coach/qualification:
     get:
       operationId: getMyQualification

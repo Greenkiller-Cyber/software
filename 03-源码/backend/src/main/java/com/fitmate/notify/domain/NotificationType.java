@@ -10,5 +10,7 @@ public enum NotificationType {
     REMINDER,
     REPORT,
     AUDIT,
-    COMMENT
+    COMMENT,
+    /** 徽章获得（FR-27）：奖励类通知，与训练报告分开，前端可单独配图标。 */
+    BADGE
 }

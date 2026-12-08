@@ -25,7 +25,8 @@ const navItems = computed(() =>
     { to: '/plan', label: '训练计划', roles: ['MEMBER'], icon: 'calendar' },
     { to: '/checkin', label: '今日打卡', roles: ['MEMBER'], icon: 'check' },
     { to: '/weekly', label: '训练周报', roles: ['MEMBER'], icon: 'chart' },
-    { to: '/my-coaches', label: '我的教练', roles: ['MEMBER'], icon: 'users' },
+    { to: '/badges', label: '我的徽章', roles: ['MEMBER'], icon: 'star' },
+  { to: '/my-coaches', label: '我的教练', roles: ['MEMBER'], icon: 'users' },
     { to: '/exercises', label: '动作库', roles: ['MEMBER', 'COACH', 'ADMIN'], icon: 'list' },
     { to: '/coach', label: '我的学员', roles: ['COACH'], icon: 'users' },
     { to: '/templates', label: '我的模板', roles: ['COACH', 'ADMIN'], icon: 'list' },
@@ -92,7 +93,11 @@ watch(() => route.fullPath, refreshUnread)
                 fill="currentColor"
               />
             </svg>
-            <svg v-else-if="item.icon === 'users'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+            <svg v-else-if="item.icon === 'star'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+            <path d="M10 2.6l2.3 4.7 5.2.8-3.8 3.7.9 5.2-4.6-2.4-4.6 2.4.9-5.2L2.5 8.1l5.2-.8L10 2.6Z"
+                  fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+          </svg>
+          <svg v-else-if="item.icon === 'users'" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
               <path
                 d="M7 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm7 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM2 15c0-2.2 2.2-4 5-4s5 1.8 5 4v1H2v-1Zm11.2-2.6c2 .5 3.3 1.9 3.3 3.6v1h-4v-1c0-1.3-.5-2.4-1.3-3.2.6-.2 1.2-.3 2-.4Z"
                 fill="currentColor"

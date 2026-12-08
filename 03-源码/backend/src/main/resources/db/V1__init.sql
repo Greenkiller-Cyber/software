@@ -318,7 +318,9 @@ CREATE TABLE t_event_consume_log (
     consumer    VARCHAR(64)     NOT NULL                COMMENT '消费者标识',
     consumed_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_event_id (event_id),
+    -- 唯一键必须带 consumer：同一事件可以有多个消费者，各自独立幂等
+    -- （V1 最初只写了 event_id，加第二个消费者时才发现，见 V7）
+    UNIQUE KEY uk_event_consumer (event_id, consumer),
     KEY idx_consumer (consumer, consumed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='消息消费幂等表';
 

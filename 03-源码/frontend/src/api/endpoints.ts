@@ -1,6 +1,7 @@
 import http from '@/api/client'
 import type {
   AdminOverviewVO,
+  BadgeVO,
   AuditQueueItemVO,
   AuditTaskVO,
   AuthResult,
@@ -141,6 +142,11 @@ export function fetchMyTemplates() {
 
 export function submitTemplate(id: number) {
   return http.post<never, AuditTaskVO>(`/v1/templates/${id}/submit`)
+}
+
+/** 我的徽章：全部定义 + 是否获得 + 进度（未获得的也返回）。 */
+export function fetchMyBadges() {
+  return http.get<never, BadgeVO[]>('/v1/badges/mine')
 }
 
 /** 教练资质：提交后刷新用，驳回时带回理由。 */

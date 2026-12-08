@@ -107,7 +107,9 @@ class WeeklyReportServiceTest {
     @Test
     @DisplayName("进行中的周：不落快照，finalWeek=false")
     void currentWeekIsLive() {
-        WeeklyReport report = service.getOrGenerate(1L, today);
+        // 必须用真实的今天：写死一个日期的话，那个日期一旦成为"上周"，这条用例就会误报
+        // （它曾经硬编码 2026-12-03，到 12-08 就红了 —— 测试也是在跟时间耦合）
+        WeeklyReport report = service.getOrGenerate(1L, LocalDate.now());
 
         assertFalse(report.finalWeek());
         assertEquals(0, reportRepository.stored.size(), "本周还会变，不应落快照");

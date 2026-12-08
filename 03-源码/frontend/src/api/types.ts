@@ -172,6 +172,20 @@ export interface CoachOptionVO {
   intro: string | null
 }
 
+/** 徽章，与 BadgeVO 对应 */
+export interface BadgeVO {
+  code: string
+  name: string
+  conditionDesc: string | null
+  iconUrl: string | null
+  earned: boolean
+  earnedAt: string | null
+  current: number
+  target: number
+  unit: string
+  ruleAvailable: boolean
+}
+
 /** 教练资质，与 CoachQualificationVO 对应 */
 export interface CoachQualificationVO {
   coachId: number

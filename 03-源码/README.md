@@ -130,6 +130,7 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 全部已读 | `POST /api/v1/notifications/read-all` | 返回实际更新条数 |
 | 我的授权列表 | `GET /api/v1/coach/authorizations` | 仅 MEMBER；含已收回/已过期，`valid` 服务端算 |
 | 教练名录 | `GET /api/v1/coaches` | 只列已通过资质审核（`ACTIVE`）的教练 |
+| 我的徽章 | `GET /api/v1/badges/mine` | 全部徽章 + 是否获得 + 进度；训练结束自动结算，无手动领取 |
 | 我的资质 | `GET /api/v1/coach/qualification` | 仅 COACH；驳回时带回理由与 `canSubmit` |
 | 提交资质 | `POST /api/v1/coach/qualification` | 本人提交；已通过或审核中 409；被驳回可重提 |
 | 我的模板 | `GET /api/v1/templates/mine` | COACH 看自己 / ADMIN 看全部；`submittable` 由后端算 |
@@ -166,7 +167,7 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | **112 个用例 / 15 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 79.5%（application + domain） |
+| 单元测试 | ✅ | **126 个用例 / 17 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 79.9%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql` 在 MySQL 8.0.45 上建成 **19 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -197,6 +198,7 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 | 模板下架 | ✅ | `POST /templates/{id}/offline`：管理员下架任意、教练只能下架自己的；重复下架 409、会员调用 403；只改状态不删数据 |
 | 审核结果通知 | ✅ | 决策 → `t_outbox(notify.audit.result)` → 中继 → 站内信（驳回带理由）；模板与教练资质共用，按 `targetType` 分派文案 |
 | 教练资质审核（FR-17） | ✅ | 教练提交 → 待审队列（与模板混排）→ 通过转 `ACTIVE`（进入教练名录）/ 驳回留理由；重复提交 409、会员调用 403 |
+| 成就徽章（FR-27） | ✅ | 6 条规则（首练 / 十次 / 10 吨 / 50 吨 / 连击 7 天 / 覆盖 6 肌群），训练结束自动结算；首次训练即得 3 枚并发 3 条 `BADGE` 通知 |
 
 **教练资质审核实测记录（2026-12-05，后端 9080 + MySQL 8.0.45）**
 
@@ -445,4 +447,4 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 **112 个 / 15 个测试类** ✅）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **126 个 / 17 个测试类** ✅）
