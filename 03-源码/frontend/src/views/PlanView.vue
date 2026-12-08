@@ -1,14 +1,41 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { abandonPlan, fetchCurrentPlan, fetchTemplates, generatePlan } from '@/api/endpoints'
-import type { PlanDayVO, PlanVO, TemplateVO } from '@/api/types'
+import {
+  abandonPlan,
+  fetchCurrentPlan,
+  fetchExercises,
+  fetchPlanProgress,
+  fetchTemplates,
+  generatePlan,
+  swapPlanExercise,
+} from '@/api/endpoints'
+import type { Exercise, PlanDayVO, PlanProgressVO, PlanVO, TemplateVO } from '@/api/types'
 
 const loading = ref(false)
 const generating = ref(false)
 const plan = ref<PlanVO | null>(null)
 const templates = ref<TemplateVO[]>([])
 const activeWeek = ref(1)
+const progress = ref<PlanProgressVO | null>(null)
+
+// ---------------- 动作替换（FR-11） ----------------
+const exercises = ref<Exercise[]>([])
+const swapVisible = ref(false)
+const swapSaving = ref(false)
+const swapDay = ref<PlanDayVO | null>(null)
+const swapFrom = ref<{ exerciseId: number; name: string } | null>(null)
+const swapTo = ref<number | null>(null)
+
+/** 同肌群候选：从动作库里按原动作的肌群过滤 —— 后端也会再校验一次 */
+const swapCandidates = computed<Exercise[]>(() => {
+  if (!swapFrom.value) return []
+  const source = exercises.value.find((e) => e.id === swapFrom.value!.exerciseId)
+  if (!source) return []
+  return exercises.value.filter(
+    (e) => e.muscleGroup === source.muscleGroup && e.id !== source.id,
+  )
+})
 
 const GOAL_LABEL: Record<string, string> = {
   HYPERTROPHY: '增肌',
@@ -44,11 +71,51 @@ async function load() {
   try {
     plan.value = await fetchCurrentPlan()
     activeWeek.value = plan.value.currentWeek || 1
+    progress.value = await fetchPlanProgress()
   } catch {
     // 404 = 没有进行中的计划，这是正常状态，不是错误
     plan.value = null
+    progress.value = null
   } finally {
     loading.value = false
+  }
+}
+
+async function loadExercises() {
+  try {
+    exercises.value = await fetchExercises()
+  } catch {
+    exercises.value = []
+  }
+}
+
+function openSwap(day: PlanDayVO, item: { exerciseId: number; name: string }) {
+  swapDay.value = day
+  swapFrom.value = item
+  swapTo.value = null
+  swapVisible.value = true
+}
+
+async function submitSwap() {
+  if (!plan.value || !swapDay.value || !swapFrom.value || !swapTo.value) {
+    ElMessage.warning('请选择要换成的动作')
+    return
+  }
+  swapSaving.value = true
+  try {
+    plan.value = await swapPlanExercise(plan.value.id, {
+      dayIndex: swapDay.value.dayIndex,
+      fromExerciseId: swapFrom.value.exerciseId,
+      toExerciseId: swapTo.value,
+    })
+    progress.value = await fetchPlanProgress()
+    swapVisible.value = false
+    ElMessage.success('已替换。组次与休息不变，历史记录不受影响')
+  } catch (e: any) {
+    // 400 跨肌群 / 409 该日已练过：文案由后端给出
+    ElMessage.error(e?.response?.data?.message ?? '替换失败')
+  } finally {
+    swapSaving.value = false
   }
 }
 
@@ -99,8 +166,17 @@ function formatDate(value: string) {
   return value?.slice(5) ?? ''
 }
 
+const progressHint = computed(() => {
+  const p = progress.value
+  if (!p || p.completionRate === null) return ''
+  const diff = p.completionRate - p.elapsedRate
+  if (diff >= 5) return `领先时间进度 ${diff} 个百分点`
+  if (diff <= -5) return `落后时间进度 ${Math.abs(diff)} 个百分点`
+  return '与时间进度基本持平'
+})
+
 onMounted(async () => {
-  await Promise.all([load(), loadTemplates()])
+  await Promise.all([load(), loadTemplates(), loadExercises()])
 })
 </script>
 
@@ -139,6 +215,43 @@ onMounted(async () => {
         </div>
       </div>
 
+      <div v-if="progress" class="fm-card progress-card">
+        <div class="progress-card__head">
+          <span class="fm-card__head">完成度</span>
+          <span class="progress-card__hint">{{ progressHint }}</span>
+        </div>
+        <div class="progress-card__body">
+          <div class="progress-card__nums">
+            <span class="progress-card__big">{{ progress.completionRate ?? 0 }}%</span>
+            <span class="progress-card__sub">
+              已完成 {{ progress.done }} / {{ progress.planned }} 个训练日<template v-if="progress.skipped">
+                （跳过 {{ progress.skipped }}）</template>
+            </span>
+          </div>
+          <el-progress
+            :percentage="progress.completionRate ?? 0"
+            :stroke-width="10"
+            :show-text="false"
+            status="success"
+          />
+          <div class="progress-card__elapsed">
+            <span>时间进度 {{ progress.elapsedRate }}%</span>
+            <span>第 {{ progress.currentWeek }} / {{ progress.totalWeeks }} 周</span>
+          </div>
+          <div class="progress-card__weeks">
+            <div
+              v-for="w in progress.weeks"
+              :key="w.weekIndex"
+              class="progress-week"
+              :class="`progress-week--${w.state.toLowerCase()}`"
+            >
+              <span class="progress-week__label">第 {{ w.weekIndex }} 周</span>
+              <span class="progress-week__rate">{{ w.done }}/{{ w.planned }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <el-tabs v-model="activeWeek" class="week-tabs">
         <el-tab-pane v-for="w in weeks" :key="w" :label="`第 ${w} 周`" :name="w">
           <div class="day-list">
@@ -157,6 +270,18 @@ onMounted(async () => {
                 </el-table-column>
                 <el-table-column label="组间休息" width="100">
                   <template #default="{ row }">{{ row.restSec }}s</template>
+                </el-table-column>
+                <el-table-column label="操作" width="80">
+                  <template #default="{ row }">
+                    <el-button
+                      link
+                      type="primary"
+                      :disabled="day.status === 'DONE'"
+                      @click="openSwap(day, row)"
+                    >
+                      换动作
+                    </el-button>
+                  </template>
                 </el-table-column>
               </el-table>
             </div>
@@ -197,10 +322,134 @@ onMounted(async () => {
         </div>
       </div>
     </template>
+    <el-dialog v-model="swapVisible" title="替换动作" width="480px">
+      <p class="swap__note">
+        只能换成<strong>同肌群</strong>的动作；组次与休息时间保持不变。
+        该训练日如果已经练过，将不允许替换 —— 历史记录不可改写。
+      </p>
+      <el-form label-width="76px">
+        <el-form-item label="原动作">
+          <span>{{ swapFrom?.name }}</span>
+        </el-form-item>
+        <el-form-item label="换成">
+          <el-select v-model="swapTo" placeholder="选择同肌群动作" style="width: 100%">
+            <el-option
+              v-for="e in swapCandidates"
+              :key="e.id"
+              :label="`${e.name}（${e.equipmentLabel}）`"
+              :value="e.id"
+            />
+          </el-select>
+          <p v-if="!swapCandidates.length" class="swap__empty">
+            没有同肌群的可选动作（动作库未加载或该肌群只有一个动作）
+          </p>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="swapVisible = false">取消</el-button>
+        <el-button type="primary" :loading="swapSaving" @click="submitSwap">确认替换</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.progress-card {
+  margin-bottom: 8px;
+}
+
+.progress-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 0;
+}
+
+.progress-card__hint {
+  font-size: 12px;
+  color: var(--fm-text-muted, #909399);
+}
+
+.progress-card__body {
+  padding: 10px 16px 16px;
+}
+
+.progress-card__nums {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.progress-card__big {
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.progress-card__sub {
+  font-size: 13px;
+  color: var(--fm-text-muted, #909399);
+}
+
+.progress-card__elapsed {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--fm-text-muted, #909399);
+}
+
+.progress-card__weeks {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.progress-week {
+  flex: 1;
+  min-width: 84px;
+  border: 1px solid var(--fm-border, #ebeef5);
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+.progress-week--ongoing {
+  border-color: #409eff;
+  background: #ecf5ff;
+}
+
+.progress-week--finished {
+  border-color: #67c23a;
+  background: #f0f9eb;
+}
+
+.progress-week__label {
+  display: block;
+  font-size: 12px;
+  color: var(--fm-text-muted, #909399);
+}
+
+.progress-week__rate {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.swap__note {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+.swap__empty {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #e6a23c;
+}
+
+
 .plan-actions {
   display: flex;
   gap: 8px;

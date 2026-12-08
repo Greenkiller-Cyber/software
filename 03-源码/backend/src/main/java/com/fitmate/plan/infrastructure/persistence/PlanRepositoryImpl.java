@@ -89,6 +89,21 @@ public class PlanRepositoryImpl implements PlanRepository {
     }
 
     @Override
+    public void updateSnapshot(Long planId, String snapshotJson) {
+        planMapper.update(null, Wrappers.<PlanDO>lambdaUpdate()
+                .eq(PlanDO::getId, planId)
+                .set(PlanDO::getSnapshotJson, snapshotJson));
+    }
+
+    @Override
+    public void updateDayFocus(Long planId, int dayIndex, String focus) {
+        planDayMapper.update(null, Wrappers.<PlanDayDO>lambdaUpdate()
+                .eq(PlanDayDO::getPlanId, planId)
+                .eq(PlanDayDO::getDayIndex, dayIndex)
+                .set(PlanDayDO::getFocus, focus));
+    }
+
+    @Override
     public void updateStatus(Long planId, PlanStatus status) {
         PlanDO update = new PlanDO();
         update.setId(planId);

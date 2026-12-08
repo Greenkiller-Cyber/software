@@ -237,6 +237,61 @@ paths:
         '404':
           description: 还没有进行中的计划（前端按空态处理，不弹错误）
 
+  /api/v1/plans/current/progress:
+    get:
+      operationId: getPlanProgress
+      tags: [plan]
+      summary: 计划完成度（FR-12 / FR-23）
+      description: |
+        完成率与时间进度**分开返回**：单看"完成率 50%"判断不了好坏 ——
+        时间过了 90% 是落后，过了 30% 是超前。前端不做这个推断。
+
+        数据源是 `t_plan_day.status`，由"结束训练"回写（`PlanDayCompletionPort`），
+        不做每日定时重算：状态就是事实，定时任务只会让读数延迟并多一个出错点。
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/plans/{planId}/swap:
+    post:
+      operationId: swapPlanExercise
+      tags: [plan]
+      summary: 替换计划内动作（FR-11）
+      description: |
+        规则刻意收紧，因为"替换"最容易把计划改坏：
+
+        - 只能换成**同肌群**动作（换成别的肌群不是替换，是重新排计划）→ 否则 400；
+        - **不改组次与休息**：只解决"这个动作做不了/器械被占"，不顺手改训练量；
+        - 该「第几练」已有完成记录则 409 —— 快照按 dayIndex 跨周共享，改一处会连历史一起改；
+        - 同一天不允许出现两个相同动作 → 409。
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dayIndex, fromExerciseId, toExerciseId]
+              properties:
+                dayIndex: {type: integer, minimum: 1, description: 第几练（1 起），不是日历天}
+                fromExerciseId: {type: integer, format: int64}
+                toExerciseId: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 返回替换后的完整计划（前端不必再发一次 GET）
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/plans/{planId}/abandon:
     post:
       operationId: abandonPlan

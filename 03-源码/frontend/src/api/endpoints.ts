@@ -16,6 +16,7 @@ import type {
   MeInfo,
   MemberSummaryVO,
   NotificationVO,
+  PlanProgressVO,
   PlanVO,
   RecordSetResult,
   SessionVO,
@@ -143,6 +144,20 @@ export function fetchMyTemplates() {
 
 export function submitTemplate(id: number) {
   return http.post<never, AuditTaskVO>(`/v1/templates/${id}/submit`)
+}
+
+/** 计划完成度（FR-12 / FR-23）。 */
+export function fetchPlanProgress() {
+  return http.get<never, PlanProgressVO>('/v1/plans/current/progress')
+}
+
+/** 替换计划内动作（FR-11）：只能同肌群；训练日已练过则 409。 */
+export function swapPlanExercise(planId: number, payload: {
+  dayIndex: number
+  fromExerciseId: number
+  toExerciseId: number
+}) {
+  return http.post<never, PlanVO>(`/v1/plans/${planId}/swap`, payload)
 }
 
 /** 教练：给学员的训练 / 计划写点评（403 未授权 / 404 对象不属于该学员 / 409 已评过）。 */

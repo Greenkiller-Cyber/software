@@ -6,13 +6,18 @@ import com.fitmate.common.Result;
 import com.fitmate.common.security.CurrentUser;
 import com.fitmate.common.security.RequestContext;
 import com.fitmate.plan.application.PlanService;
+import com.fitmate.plan.application.dto.PlanProgressVO;
 import com.fitmate.plan.application.dto.PlanVO;
 import com.fitmate.plan.application.dto.TemplateVO;
+import com.fitmate.plan.controller.dto.SwapExerciseRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import jakarta.validation.Valid;
 
 import java.util.List;
 
@@ -50,6 +55,27 @@ public class PlanController {
         CurrentUser user = RequestContext.current();
         requireMember(user);
         return Result.ok(planService.current(user.userId()));
+    }
+
+    /**
+     * 计划完成度（FR-12 / FR-23）：整体完成率 + 逐周达成率 + 时间进度对照。
+     */
+    @GetMapping("/plans/current/progress")
+    public Result<PlanProgressVO> progress() {
+        CurrentUser user = RequestContext.current();
+        requireMember(user);
+        return Result.ok(planService.progress(user.userId()));
+    }
+
+    /**
+     * 替换计划内的一个动作（FR-11）。只能换成同肌群动作；训练日已练过则 409。
+     */
+    @PostMapping("/plans/{planId}/swap")
+    public Result<PlanVO> swap(@PathVariable Long planId, @Valid @RequestBody SwapExerciseRequest request) {
+        CurrentUser user = RequestContext.current();
+        requireMember(user);
+        return Result.ok(planService.swapExercise(user.userId(), planId,
+                request.dayIndex(), request.fromExerciseId(), request.toExerciseId()));
     }
 
     /**

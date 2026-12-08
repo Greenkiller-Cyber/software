@@ -92,6 +92,8 @@ export interface PlanItemVO {
 
 /** 计划里的一个训练日 */
 export interface PlanDayVO {
+  /** 训练日 ID：开始训练时作为 planDayId 传给 POST /sessions（缺了它就只能自由训练） */
+  id: number
   weekIndex: number
   dayIndex: number
   planDate: string
@@ -109,6 +111,29 @@ export interface PlanVO {
   totalWeeks: number
   currentWeek: number
   days: PlanDayVO[]
+}
+
+/** 计划完成度（FR-12 / FR-23）：完成率与时间进度分开给，前端不做"是否落后"的推断 */
+export interface PlanProgressVO {
+  planId: number
+  totalWeeks: number
+  currentWeek: number
+  planned: number
+  done: number
+  skipped: number
+  /** 百分比 0–100；planned 为 0 时为 null */
+  completionRate: number | null
+  /** 时间进度：已过去天数 / 计划总天数，用来对照"进度是否落后" */
+  elapsedRate: number
+  weeks: WeekProgress[]
+}
+
+export interface WeekProgress {
+  weekIndex: number
+  planned: number
+  done: number
+  rate: number | null
+  state: 'NOT_STARTED' | 'ONGOING' | 'FINISHED'
 }
 
 /** 模板，与 TemplateVO 对应 */

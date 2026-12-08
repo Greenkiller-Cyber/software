@@ -18,9 +18,12 @@ public record PlanVO(
 ) {
 
     /**
+     * @param id    训练日 ID —— 必须暴露：开始训练要把它作为 `planDayId` 传给
+     *              `POST /sessions`，否则"从计划进入训练"这条主路径根本走不通
      * @param items 来自生成时的快照：模板改版/下架不影响已生成的计划
      */
     public record DayVO(
+            Long id,
             int weekIndex,
             int dayIndex,
             LocalDate planDate,

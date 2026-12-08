@@ -6,6 +6,7 @@ import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
 import com.fitmate.common.outbox.OutboxMessage;
 import com.fitmate.common.outbox.OutboxRepository;
+import com.fitmate.execution.domain.PlanDayCompletionPort;
 import com.fitmate.execution.domain.SessionFinishedEvent;
 import com.fitmate.execution.domain.SessionRepository;
 import com.fitmate.execution.domain.WorkoutSession;
@@ -20,12 +21,14 @@ public class SessionService {
 
     private final SessionRepository sessionRepository;
     private final OutboxRepository outboxRepository;
+    private final PlanDayCompletionPort planDayCompletionPort;
     private final ObjectMapper objectMapper;
 
     public SessionService(SessionRepository sessionRepository, OutboxRepository outboxRepository,
-                          ObjectMapper objectMapper) {
+                          PlanDayCompletionPort planDayCompletionPort, ObjectMapper objectMapper) {
         this.sessionRepository = sessionRepository;
         this.outboxRepository = outboxRepository;
+        this.planDayCompletionPort = planDayCompletionPort;
         this.objectMapper = objectMapper;
     }
 
@@ -49,7 +52,14 @@ public class SessionService {
             throw new BizException(ErrorCode.FORBIDDEN, "不能操作他人会话");
         }
 
+        boolean alreadyFinished = session.status() == com.fitmate.execution.domain.SessionStatus.FINISHED;
         WorkoutSession finished = sessionRepository.save(session.finish());
+
+        // 只有本计划内的训练日才回写完成状态：自由训练（planDayId 为 null）不影响计划的完成度。
+        // 这里放在事件之前：完成度是"事实"，通知是"派生物"，事实先落。
+        if (!alreadyFinished) {
+            planDayCompletionPort.markDone(finished.planDayId());
+        }
 
         SessionFinishedEvent event = SessionFinishedEvent.of(finished);
         outboxRepository.save(OutboxMessage.newPending(event.type(), writeJson(event)));

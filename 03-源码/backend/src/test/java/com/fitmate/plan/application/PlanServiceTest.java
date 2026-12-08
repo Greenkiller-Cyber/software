@@ -6,9 +6,16 @@ import com.fitmate.account.domain.MemberProfile;
 import com.fitmate.account.domain.MemberProfileRepository;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
+import com.fitmate.exercise.application.ExerciseQueryService;
+import com.fitmate.exercise.domain.Equipment;
+import com.fitmate.exercise.domain.Exercise;
+import com.fitmate.exercise.domain.ExerciseRepository;
+import com.fitmate.exercise.domain.MuscleGroup;
+import com.fitmate.plan.application.dto.PlanProgressVO;
 import com.fitmate.plan.application.dto.PlanVO;
 import com.fitmate.plan.domain.Plan;
 import com.fitmate.plan.domain.PlanDay;
+import com.fitmate.plan.domain.PlanDayStatus;
 import com.fitmate.plan.domain.PlanRepository;
 import com.fitmate.plan.domain.PlanStatus;
 import com.fitmate.plan.domain.Template;
@@ -43,6 +50,7 @@ class PlanServiceTest {
     private FakePlanRepository planRepository;
     private FakeTemplateRepository templateRepository;
     private FakeProfileRepository profileRepository;
+    private FakeExerciseRepository exerciseRepository;
     private PlanService service;
 
     @BeforeEach
@@ -50,9 +58,10 @@ class PlanServiceTest {
         planRepository = new FakePlanRepository();
         templateRepository = new FakeTemplateRepository();
         profileRepository = new FakeProfileRepository();
+        exerciseRepository = new FakeExerciseRepository();
         MemberProfileQueryService profileQueryService = new MemberProfileQueryService(profileRepository);
         service = new PlanService(planRepository, templateRepository, profileQueryService,
-                new ObjectMapper());
+                new ExerciseQueryService(exerciseRepository), new ObjectMapper());
     }
 
     @Test
@@ -184,6 +193,122 @@ class PlanServiceTest {
         assertEquals("深蹲", vo.days().get(0).focus());
     }
 
+    @Test
+    @DisplayName("完成度：按计划日状态统计，完成率与时间进度分开给")
+    void progressCountsDoneDays() {
+        Plan plan = new Plan(9L, 1L, 1L, TrainingGoal.HYPERTROPHY, LocalDate.now().minusDays(7),
+                4, 2, PlanStatus.ACTIVE, "{\"days\":[]}");
+        planRepository.active = Optional.of(plan);
+        planRepository.days = new ArrayList<>(List.of(
+                new PlanDay(1L, 9L, 1, 1, LocalDate.now().minusDays(7), "深蹲", PlanDayStatus.DONE),
+                new PlanDay(2L, 9L, 1, 2, LocalDate.now().minusDays(6), "卧推", PlanDayStatus.SKIPPED),
+                new PlanDay(3L, 9L, 2, 1, LocalDate.now(), "硬拉", PlanDayStatus.PENDING)));
+
+        PlanProgressVO progress = service.progress(1L);
+
+        assertEquals(3, progress.planned());
+        assertEquals(1, progress.done());
+        assertEquals(1, progress.skipped());
+        assertEquals(33, progress.completionRate(), "1/3 四舍五入为 33%");
+        assertEquals(2, progress.currentWeek());
+        assertEquals(4, progress.weeks().size(), "周桶数量由 totalWeeks 决定，没有数据的周也要出现");
+        assertEquals("FINISHED", progress.weeks().get(0).state());
+        assertEquals("ONGOING", progress.weeks().get(1).state());
+        assertEquals(50, progress.weeks().get(0).rate(), "第 1 周 1 完成 / 2 计划 = 50%");
+    }
+
+    @Test
+    @DisplayName("没有进行中计划：完成度 404，而不是返回一堆 0")
+    void progressWithoutPlan() {
+        BizException e = assertThrows(BizException.class, () -> service.progress(1L));
+
+        assertEquals(ErrorCode.NOT_FOUND, e.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("替换动作：同肌群可换，组次不变，快照与训练重点同步更新")
+    void swapKeepsSetsAndRewritesSnapshot() {
+        String snapshot = "{\"days\":[{\"dayIndex\":1,\"focus\":\"深蹲 · 腿举\","
+                + "\"items\":[{\"exerciseId\":5,\"name\":\"深蹲\",\"sets\":4,\"reps\":6,\"restSec\":180},"
+                + "{\"exerciseId\":6,\"name\":\"腿举\",\"sets\":3,\"reps\":12,\"restSec\":90}]}]}";
+        planRepository.byId = Optional.of(new Plan(9L, 1L, 1L, TrainingGoal.HYPERTROPHY,
+                LocalDate.now(), 4, 1, PlanStatus.ACTIVE, snapshot));
+        planRepository.days = new ArrayList<>(List.of(
+                new PlanDay(1L, 9L, 1, 1, LocalDate.now(), "深蹲 · 腿举", PlanDayStatus.PENDING)));
+        exerciseRepository.put(5L, "深蹲", MuscleGroup.LEGS);
+        exerciseRepository.put(6L, "腿举", MuscleGroup.LEGS);
+        exerciseRepository.put(8L, "腿屈伸", MuscleGroup.LEGS);
+
+        PlanVO vo = service.swapExercise(1L, 9L, 1, 6L, 8L);
+
+        PlanVO.ItemVO swapped = vo.days().get(0).items().get(1);
+        assertEquals("腿屈伸", swapped.name());
+        assertEquals(3, swapped.sets(), "替换不改训练量");
+        assertEquals(12, swapped.reps());
+        assertTrue(planRepository.snapshot.contains("腿屈伸"), "快照必须同步，否则下次读又变回去");
+        assertEquals("深蹲 · 腿屈伸", planRepository.focuses.get(1), "训练重点要跟着动作走");
+    }
+
+    @Test
+    @DisplayName("替换动作：跨肌群拒绝（换成别的肌群不是替换，是重新排计划）")
+    void swapRejectsOtherMuscleGroup() {
+        planRepository.byId = Optional.of(new Plan(9L, 1L, 1L, TrainingGoal.HYPERTROPHY,
+                LocalDate.now(), 4, 1, PlanStatus.ACTIVE,
+                "{\"days\":[{\"dayIndex\":1,\"focus\":\"深蹲\",\"items\":"
+                        + "[{\"exerciseId\":5,\"name\":\"深蹲\",\"sets\":4,\"reps\":6,\"restSec\":180}]}]}"));
+        planRepository.days = new ArrayList<>(List.of(
+                new PlanDay(1L, 9L, 1, 1, LocalDate.now(), "深蹲", PlanDayStatus.PENDING)));
+        exerciseRepository.put(5L, "深蹲", MuscleGroup.LEGS);
+        exerciseRepository.put(1L, "杠铃卧推", MuscleGroup.CHEST);
+
+        BizException e = assertThrows(BizException.class,
+                () -> service.swapExercise(1L, 9L, 1, 5L, 1L));
+
+        assertEquals(ErrorCode.PARAM_INVALID, e.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("替换动作：该训练日已经练过则 409（不许改历史）")
+    void swapRejectsTrainedDay() {
+        planRepository.byId = Optional.of(new Plan(9L, 1L, 1L, TrainingGoal.HYPERTROPHY,
+                LocalDate.now(), 4, 2, PlanStatus.ACTIVE,
+                "{\"days\":[{\"dayIndex\":1,\"focus\":\"深蹲\",\"items\":"
+                        + "[{\"exerciseId\":5,\"name\":\"深蹲\",\"sets\":4,\"reps\":6,\"restSec\":180}]}]}"));
+        planRepository.days = new ArrayList<>(List.of(
+                new PlanDay(1L, 9L, 1, 1, LocalDate.now(), "深蹲", PlanDayStatus.DONE)));
+        exerciseRepository.put(5L, "深蹲", MuscleGroup.LEGS);
+        exerciseRepository.put(8L, "腿屈伸", MuscleGroup.LEGS);
+
+        BizException e = assertThrows(BizException.class,
+                () -> service.swapExercise(1L, 9L, 1, 5L, 8L));
+
+        assertEquals(ErrorCode.CONFLICT, e.getErrorCode());
+        assertEquals(null, planRepository.snapshot, "拒绝时不应写入快照");
+    }
+
+    @Test
+    @DisplayName("替换动作：别人的计划 403；不在计划里的动作 404")
+    void swapChecksOwnershipAndTarget() {
+        planRepository.byId = Optional.of(new Plan(9L, 2L, 1L, TrainingGoal.HYPERTROPHY,
+                LocalDate.now(), 4, 1, PlanStatus.ACTIVE,
+                "{\"days\":[{\"dayIndex\":1,\"focus\":\"深蹲\",\"items\":"
+                        + "[{\"exerciseId\":5,\"name\":\"深蹲\",\"sets\":4,\"reps\":6,\"restSec\":180}]}]}"));
+        planRepository.days = new ArrayList<>(List.of(
+                new PlanDay(1L, 9L, 1, 1, LocalDate.now(), "深蹲", PlanDayStatus.PENDING)));
+
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.swapExercise(1L, 9L, 1, 5L, 8L)).getErrorCode());
+
+        planRepository.byId = Optional.of(new Plan(9L, 1L, 1L, TrainingGoal.HYPERTROPHY,
+                LocalDate.now(), 4, 1, PlanStatus.ACTIVE,
+                "{\"days\":[{\"dayIndex\":1,\"focus\":\"深蹲\",\"items\":"
+                        + "[{\"exerciseId\":5,\"name\":\"深蹲\",\"sets\":4,\"reps\":6,\"restSec\":180}]}]}"));
+        exerciseRepository.put(5L, "深蹲", MuscleGroup.LEGS);
+
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.swapExercise(1L, 9L, 1, 77L, 8L)).getErrorCode());
+    }
+
     // ---------------------------------------------------------------- 假对象
 
     private static Plan samplePlan(Long id, PlanStatus status) {
@@ -199,6 +324,8 @@ class PlanServiceTest {
         final List<Long> abortedIds = new ArrayList<>();
         final Map<Long, PlanStatus> statuses = new HashMap<>();
         private long seq = 100L;
+        String snapshot;
+        final Map<Integer, String> focuses = new HashMap<>();
 
         @Override
         public Optional<Plan> findActiveByMember(Long memberId) {
@@ -235,6 +362,16 @@ class PlanServiceTest {
         public void updateStatus(Long planId, PlanStatus status) {
             statuses.put(planId, status);
         }
+
+        @Override
+        public void updateSnapshot(Long planId, String snapshotJson) {
+            this.snapshot = snapshotJson;
+        }
+
+        @Override
+        public void updateDayFocus(Long planId, int dayIndex, String focus) {
+            this.focuses.put(dayIndex, focus);
+        }
     }
 
     private static class FakeTemplateRepository implements TemplateRepository {
@@ -255,6 +392,24 @@ class PlanServiceTest {
         @Override
         public List<TemplateItem> findItems(Long templateId) {
             return items;
+        }
+    }
+
+    private static class FakeExerciseRepository implements ExerciseRepository {
+        private final Map<Long, Exercise> byId = new HashMap<>();
+
+        void put(Long id, String name, MuscleGroup group) {
+            byId.put(id, new Exercise(id, name, group, Equipment.BARBELL, 2, null, null));
+        }
+
+        @Override
+        public List<Exercise> findEnabled(MuscleGroup muscleGroup, Equipment equipment) {
+            return new ArrayList<>(byId.values());
+        }
+
+        @Override
+        public Optional<Exercise> findById(Long id) {
+            return Optional.ofNullable(byId.get(id));
         }
     }
 

@@ -53,7 +53,7 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 - [ ] 本次同步已写入 usage-log
 - [ ] 接口契约已比对：`python scripts/check-api-contract.py <源码包根> ../docs/api/openapi.yaml` → [OK]
 - [ ] 表格结构自检：`python scripts/check-md-tables.py 01-架构设计文档/架构设计说明书.md` → [OK]（列数一致 + 围栏平衡）
-- [ ] 页数核对已跑：`python scripts/md2docx.py 01-架构设计文档/架构设计说明书.md 12 1.5` → 导出 PDF 数页，落在 40–70 区间
+- [ ] 页数核对已跑：`python scripts/md2docx.py 01-架构设计文档/架构设计说明书.md 11 1.4` → 导出 PDF 数页，落在 40–70 区间
 
 ## 7 常见错误与反例
 

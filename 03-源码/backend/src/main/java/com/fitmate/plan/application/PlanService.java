@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
+import com.fitmate.plan.application.dto.PlanProgressVO;
 import com.fitmate.plan.application.dto.PlanVO;
 import com.fitmate.plan.application.dto.TemplateVO;
 import com.fitmate.plan.domain.Plan;
@@ -15,6 +16,8 @@ import com.fitmate.plan.domain.Template;
 import com.fitmate.plan.domain.TemplateItem;
 import com.fitmate.plan.domain.TemplateRepository;
 import com.fitmate.account.application.MemberProfileQueryService;
+import com.fitmate.exercise.application.ExerciseQueryService;
+import com.fitmate.exercise.application.dto.ExerciseVO;
 import com.fitmate.plan.domain.TrainingGoal;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,15 +56,18 @@ public class PlanService {
     private final PlanRepository planRepository;
     private final TemplateRepository templateRepository;
     private final MemberProfileQueryService profileQueryService;
+    private final ExerciseQueryService exerciseQueryService;
     private final ObjectMapper objectMapper;
 
     public PlanService(PlanRepository planRepository,
                        TemplateRepository templateRepository,
                        MemberProfileQueryService profileQueryService,
+                       ExerciseQueryService exerciseQueryService,
                        ObjectMapper objectMapper) {
         this.planRepository = planRepository;
         this.templateRepository = templateRepository;
         this.profileQueryService = profileQueryService;
+        this.exerciseQueryService = exerciseQueryService;
         this.objectMapper = objectMapper;
     }
 
@@ -133,6 +139,133 @@ public class PlanService {
         planRepository.markAborted(planId);
     }
 
+    /**
+     * 计划完成度（FR-12 完成度跟踪 / FR-23 周期达成率）。
+     *
+     * <p>完成度读的是 `t_plan_day.status`，而这个状态由"结束训练"回写
+     * （见 {@code PlanDayCompletionPort}）—— 不做每日定时重算：
+     * 状态本来就是事实，定时任务只会让读数延迟且多一个可能出错的地方。
+     *
+     * <p>`elapsedRate` 与 `completionRate` 并排返回，是因为"完成率 50%"本身没有好坏：
+     * 时间过了 90% 才是落后，时间过了 30% 反而是超前。前端不该自己算这个对照。
+     */
+    @Transactional(readOnly = true)
+    public PlanProgressVO progress(Long memberId) {
+        Plan plan = planRepository.findActiveByMember(memberId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "当前没有进行中的计划"));
+        List<PlanDay> days = planRepository.findDays(plan.id());
+
+        int planned = days.size();
+        int done = (int) days.stream().filter(d -> d.status() == PlanDayStatus.DONE).count();
+        int skipped = (int) days.stream().filter(d -> d.status() == PlanDayStatus.SKIPPED).count();
+        int currentWeek = resolveCurrentWeek(plan);
+
+        Map<Integer, List<PlanDay>> byWeek = new LinkedHashMap<>();
+        days.stream()
+                .sorted(Comparator.comparingInt(PlanDay::weekIndex).thenComparingInt(PlanDay::dayIndex))
+                .forEach(d -> byWeek.computeIfAbsent(d.weekIndex(), k -> new ArrayList<>()).add(d));
+
+        List<PlanProgressVO.WeekProgress> weeks = new ArrayList<>();
+        for (int week = 1; week <= plan.totalWeeks(); week++) {
+            List<PlanDay> ofWeek = byWeek.getOrDefault(week, List.of());
+            int weekPlanned = ofWeek.size();
+            int weekDone = (int) ofWeek.stream().filter(d -> d.status() == PlanDayStatus.DONE).count();
+            String state = week < currentWeek ? "FINISHED" : week == currentWeek ? "ONGOING" : "NOT_STARTED";
+            weeks.add(new PlanProgressVO.WeekProgress(week, weekPlanned, weekDone,
+                    rate(weekDone, weekPlanned), state));
+        }
+
+        long totalDays = Math.max(1, plan.totalWeeks() * 7L);
+        long passed = Math.max(0, ChronoUnit.DAYS.between(plan.startDate(), LocalDate.now()));
+        int elapsedRate = (int) Math.min(100, Math.round(passed * 100.0 / totalDays));
+
+        return new PlanProgressVO(plan.id(), plan.totalWeeks(), currentWeek,
+                planned, done, skipped, rate(done, planned), elapsedRate, weeks);
+    }
+
+    /**
+     * 在计划内替换一个动作（FR-11）。
+     *
+     * <p>规则刻意收得比较紧，因为"替换"最容易把计划改坏：
+     * <ul>
+     *   <li>只能换成**同肌群**的动作 —— 换成别的肌群不是替换，是重新排计划；</li>
+     *   <li>不改组次与重量 —— 替换只解决"这个动作做不了/器械被占"，不该顺手改训练量；</li>
+     *   <li>该训练日**已经练过**就拒绝（409）—— 历史记录一旦被改写，周报和徽章的口径全部失效；</li>
+     *   <li>同一天不允许出现两个相同动作。</li>
+     * </ul>
+     *
+     * @return 替换后的完整计划视图，前端不必再发一次 GET
+     */
+    @Transactional
+    public PlanVO swapExercise(Long memberId, Long planId, int dayIndex,
+                               Long fromExerciseId, Long toExerciseId) {
+        Plan plan = planRepository.findById(planId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "计划不存在"));
+        if (!plan.memberId().equals(memberId)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "无权操作该计划");
+        }
+        if (!plan.isActive()) {
+            throw new BizException(ErrorCode.CONFLICT, "只有进行中的计划可以调整");
+        }
+        if (fromExerciseId.equals(toExerciseId)) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "替换前后的动作相同");
+        }
+
+        List<PlanDay> days = planRepository.findDays(planId);
+        boolean trained = days.stream()
+                .anyMatch(d -> d.dayIndex() == dayIndex && d.status() == PlanDayStatus.DONE);
+        if (trained) {
+            throw new BizException(ErrorCode.CONFLICT,
+                    "该训练日已经有完成记录：训练计划按「第几练」共享同一份动作快照，"
+                    + "替换会连历史周次一起改掉，所以这里直接拒绝");
+        }
+
+        List<Snapshot.DaySnap> snapshotDays = new ArrayList<>(readSnapshot(plan.snapshotJson()));
+        Snapshot.DaySnap day = snapshotDays.stream()
+                .filter(d -> d.dayIndex() == dayIndex)
+                .findFirst()
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "训练日不存在：" + dayIndex));
+
+        List<Snapshot.ItemSnap> items = new ArrayList<>(day.items());
+        int index = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).exerciseId().equals(fromExerciseId)) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "该训练日没有动作 #" + fromExerciseId);
+        }
+        if (items.stream().anyMatch(i -> i.exerciseId().equals(toExerciseId))) {
+            throw new BizException(ErrorCode.CONFLICT, "该训练日已经包含动作 #" + toExerciseId);
+        }
+
+        ExerciseVO target = exerciseQueryService.getById(toExerciseId);
+        // 原动作可能已下架：拿不到肌群时不放行，宁可让用户重选，也不要在数据不明时改计划
+        ExerciseVO source = exerciseQueryService.getById(fromExerciseId);
+        if (target.muscleGroup() == null || !target.muscleGroup().equals(source.muscleGroup())) {
+            throw new BizException(ErrorCode.PARAM_INVALID,
+                    "只能替换成同肌群动作：" + source.muscleGroupLabel() + " → " + target.muscleGroupLabel());
+        }
+
+        Snapshot.ItemSnap old = items.get(index);
+        items.set(index, new Snapshot.ItemSnap(target.id(), target.name(), old.sets(), old.reps(), old.restSec()));
+        Snapshot.DaySnap updated = new Snapshot.DaySnap(day.dayIndex(), focusOf(items), items);
+
+        List<Snapshot.DaySnap> newDays = snapshotDays.stream()
+                .map(d -> d.dayIndex() == dayIndex ? updated : d)
+                .toList();
+        planRepository.updateSnapshot(planId, writeSnapshot(newDays));
+        planRepository.updateDayFocus(planId, dayIndex, updated.focus());
+
+        return toVO(plan, days, newDays);
+    }
+
+    private Integer rate(int done, int planned) {
+        return planned == 0 ? null : (int) Math.round(done * 100.0 / planned);
+    }
+
     // ---------------------------------------------------------------- 内部
 
     private List<Snapshot.DaySnap> buildSnapshotDays(Template template, List<TemplateItem> items) {
@@ -186,7 +319,7 @@ public class PlanService {
                     List<PlanVO.ItemVO> items = snap == null ? List.of() : snap.items().stream()
                             .map(i -> new PlanVO.ItemVO(i.exerciseId(), i.name(), i.sets(), i.reps(), i.restSec()))
                             .toList();
-                    return new PlanVO.DayVO(d.weekIndex(), d.dayIndex(), d.planDate(), d.focus(),
+                    return new PlanVO.DayVO(d.id(), d.weekIndex(), d.dayIndex(), d.planDate(), d.focus(),
                             d.status().name(), items);
                 })
                 .toList();
