@@ -2,6 +2,7 @@ import http from '@/api/client'
 import type {
   AdminOverviewVO,
   BadgeVO,
+  CoachCommentVO,
   AuditQueueItemVO,
   AuditTaskVO,
   AuthResult,
@@ -142,6 +143,27 @@ export function fetchMyTemplates() {
 
 export function submitTemplate(id: number) {
   return http.post<never, AuditTaskVO>(`/v1/templates/${id}/submit`)
+}
+
+/** 教练：给学员的训练 / 计划写点评（403 未授权 / 404 对象不属于该学员 / 409 已评过）。 */
+export function createComment(payload: {
+  memberId: number
+  targetType: 'SESSION' | 'PLAN'
+  targetId: number
+  rating?: number | null
+  content: string
+}) {
+  return http.post<never, CoachCommentVO>('/v1/coach/comments', payload)
+}
+
+/** 教练：自己给某学员写过的点评。 */
+export function fetchCoachComments(memberId: number) {
+  return http.get<never, CoachCommentVO[]>('/v1/coach/comments', { params: { memberId } })
+}
+
+/** 学员：收到的点评。 */
+export function fetchMyComments() {
+  return http.get<never, CoachCommentVO[]>('/v1/coach/comments/mine')
 }
 
 /** 我的徽章：全部定义 + 是否获得 + 进度（未获得的也返回）。 */

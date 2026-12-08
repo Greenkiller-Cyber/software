@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitmate.admin.domain.AuditDecidedEvent;
 import com.fitmate.execution.domain.SetRecordedEvent;
 import com.fitmate.execution.domain.SessionFinishedEvent;
+import com.fitmate.coach.domain.CommentAddedEvent;
 import com.fitmate.notify.application.AuditNotifier;
 import com.fitmate.notify.application.BadgeNotifier;
+import com.fitmate.notify.application.CommentNotifier;
 import com.fitmate.notify.application.SessionNotifier;
 import com.fitmate.stats.application.BadgeAwarder;
 import com.fitmate.stats.application.DailyStatAggregator;
@@ -28,6 +30,7 @@ import org.springframework.stereotype.Component;
  *   <li>{@code notify.session.finished}（会话已结束）→ ① 训练通知 ② 徽章结算（两个消费者）</li>
  *   <li>{@code notify.audit.result}（审核已出结果）→ 给模板作者 / 教练本人发站内信</li>
  *   <li>{@code notify.badge.earned}（徽章已获得）→ 发徽章站内信</li>
+ *   <li>{@code notify.coach.comment}（教练已点评）→ 给学员发点评站内信</li>
  * </ul>
  *
  * <p>同一事件挂多个消费者时，在 case 里按顺序调用。**它们必须彼此独立**：
@@ -46,16 +49,19 @@ public class EventRouter {
     private final AuditNotifier auditNotifier;
     private final BadgeAwarder badgeAwarder;
     private final BadgeNotifier badgeNotifier;
+    private final CommentNotifier commentNotifier;
 
     public EventRouter(ObjectMapper objectMapper, DailyStatAggregator dailyStatAggregator,
                        SessionNotifier sessionNotifier, AuditNotifier auditNotifier,
-                       BadgeAwarder badgeAwarder, BadgeNotifier badgeNotifier) {
+                       BadgeAwarder badgeAwarder, BadgeNotifier badgeNotifier,
+                       CommentNotifier commentNotifier) {
         this.objectMapper = objectMapper;
         this.dailyStatAggregator = dailyStatAggregator;
         this.sessionNotifier = sessionNotifier;
         this.auditNotifier = auditNotifier;
         this.badgeAwarder = badgeAwarder;
         this.badgeNotifier = badgeNotifier;
+        this.commentNotifier = commentNotifier;
     }
 
     public void route(String eventType, String payload) {
@@ -72,6 +78,8 @@ public class EventRouter {
                     auditNotifier.onAuditDecided(read(payload, AuditDecidedEvent.class));
             case BadgeEarnedEvent.TYPE ->
                     badgeNotifier.onBadgeEarned(read(payload, BadgeEarnedEvent.class));
+            case CommentAddedEvent.TYPE ->
+                    commentNotifier.onCommentAdded(read(payload, CommentAddedEvent.class));
             default -> log.warn("未注册的事件类型 {}，已忽略", eventType);
         }
     }

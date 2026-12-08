@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { fetchCoachMembers, fetchMemberSummary } from '@/api/endpoints'
-import type { CoachMemberVO, MemberSummaryVO } from '@/api/types'
+import { ElMessage } from 'element-plus'
+import { createComment, fetchCoachComments, fetchCoachMembers, fetchMemberSummary } from '@/api/endpoints'
+import type { CoachCommentVO, CoachMemberVO, MemberSummaryVO } from '@/api/types'
 import TonnageChart from '@/components/TonnageChart.vue'
 
 const loading = ref(false)
@@ -10,6 +11,18 @@ const drawerVisible = ref(false)
 const summary = ref<MemberSummaryVO | null>(null)
 const summaryLoading = ref(false)
 const currentMember = ref<CoachMemberVO | null>(null)
+
+// ---------------- 点评（FR-19） ----------------
+const comments = ref<CoachCommentVO[]>([])
+const commentsLoading = ref(false)
+const commentVisible = ref(false)
+const commentSaving = ref(false)
+const commentForm = ref({
+  targetType: 'SESSION' as 'SESSION' | 'PLAN',
+  targetId: 0,
+  rating: 4 as number | null,
+  content: '',
+})
 
 const scopeLabel = (scope: string) => (scope === 'DETAIL' ? '明细' : '汇总')
 const scopeType = (scope: string) => (scope === 'DETAIL' ? 'success' : 'info')
@@ -28,11 +41,56 @@ async function load() {
   }
 }
 
+async function loadComments() {
+  if (!currentMember.value) {
+    return
+  }
+  commentsLoading.value = true
+  try {
+    comments.value = await fetchCoachComments(currentMember.value.memberId)
+  } catch {
+    comments.value = []
+  } finally {
+    commentsLoading.value = false
+  }
+}
+
+function openComment() {
+  commentForm.value = { targetType: 'SESSION', targetId: 0, rating: 4, content: '' }
+  commentVisible.value = true
+}
+
+async function submitComment() {
+  if (!currentMember.value) {
+    return
+  }
+  commentSaving.value = true
+  try {
+    await createComment({
+      memberId: currentMember.value.memberId,
+      targetType: commentForm.value.targetType,
+      targetId: commentForm.value.targetId,
+      rating: commentForm.value.rating,
+      content: commentForm.value.content,
+    })
+    ElMessage.success('点评已发送，学员会在消息中心收到')
+    commentVisible.value = false
+    await loadComments()
+  } catch (e: any) {
+    // 403 / 404 / 409 的文案由后端给出，这里原样透出，避免前端猜
+    ElMessage.error(e?.response?.data?.message ?? '点评失败')
+  } finally {
+    commentSaving.value = false
+  }
+}
+
 async function openSummary(member: CoachMemberVO) {
   currentMember.value = member
   drawerVisible.value = true
   summary.value = null
   summaryLoading.value = true
+  comments.value = []
+  void loadComments()
   try {
     summary.value = await fetchMemberSummary(member.memberId)
   } catch {
@@ -134,14 +192,122 @@ onMounted(load)
           />
 
           <p class="summary__range">{{ summary.from }} ~ {{ summary.to }}</p>
+
+          <div class="comments">
+            <div class="comments__head">
+              <h4>我的点评</h4>
+              <el-button size="small" type="primary" plain @click="openComment">写点评</el-button>
+            </div>
+            <div v-loading="commentsLoading">
+              <div v-for="c in comments" :key="c.id" class="comment">
+                <div class="comment__meta">
+                  <el-tag size="small" effect="plain">{{ c.targetLabel }} #{{ c.targetId }}</el-tag>
+                  <span v-if="c.rating" class="comment__rating">{{ c.rating }}/5</span>
+                  <span class="comment__time">{{ c.createdAt?.slice(0, 16).replace('T', ' ') }}</span>
+                </div>
+                <p class="comment__text">{{ c.content }}</p>
+              </div>
+              <p v-if="!comments.length && !commentsLoading" class="comment__empty">
+                还没有点评。点评会立刻出现在学员的消息中心。
+              </p>
+            </div>
+          </div>
         </template>
         <el-empty v-else-if="!summaryLoading" description="无法获取该学员的数据" />
       </div>
     </el-drawer>
+
+    <el-dialog v-model="commentVisible" title="写点评" width="520px">
+      <el-form label-width="92px">
+        <el-form-item label="点评对象">
+          <el-radio-group v-model="commentForm.targetType">
+            <el-radio-button value="SESSION">一次训练</el-radio-button>
+            <el-radio-button value="PLAN">一条计划</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="commentForm.targetType === 'SESSION' ? '会话 ID' : '计划 ID'">
+          <el-input-number v-model="commentForm.targetId" :min="1" :controls="false" style="width: 160px" />
+          <span class="dialog__hint">
+            对象必须是该学员本人的记录，否则后端返回 404 —— 这一步不做前端猜测
+          </span>
+        </el-form-item>
+        <el-form-item label="评分">
+          <el-rate v-model="commentForm.rating" :max="5" allow-half="false" clearable />
+          <span class="dialog__hint">可留空：只想说两句时不必打分</span>
+        </el-form-item>
+        <el-form-item label="点评内容">
+          <el-input
+            v-model="commentForm.content"
+            type="textarea"
+            :rows="5"
+            maxlength="500"
+            show-word-limit
+            placeholder="写具体一点：哪个动作、哪一段、下次怎么改（至少 10 个字）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="commentVisible = false">取消</el-button>
+        <el-button type="primary" :loading="commentSaving" @click="submitComment">发送点评</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.comments {
+  margin-top: 20px;
+  border-top: 1px solid var(--border, #ebeef5);
+  padding-top: 16px;
+}
+.comments__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.comments__head h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.comment {
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--border, #ebeef5);
+}
+.comment:last-child {
+  border-bottom: none;
+}
+.comment__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted, #909399);
+}
+.comment__rating {
+  color: #e6a23c;
+  font-weight: 600;
+}
+.comment__time {
+  margin-left: auto;
+}
+.comment__text {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.comment__empty {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--text-muted, #909399);
+}
+.dialog__hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--text-muted, #909399);
+}
+
 .empty-card {
   padding: 32px;
   text-align: center;

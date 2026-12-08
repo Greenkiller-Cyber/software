@@ -40,6 +40,7 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 - `structure.md`：当前代码的模块 / 分层 / 文件数清单
 - `md2docx.py`（`scripts/`）：把说明书排成 DOCX 以便导出 PDF 核对页数（任务书"40–70 页"硬指标）
 - `check-api-contract.py`（`scripts/`）：比对 Controller 注解与 `openapi.yaml` 的端点集合，差集非空即失败
+- `check-md-tables.py`（`scripts/`）：校验所有 Markdown 表格的列数一致性与代码块围栏平衡 —— 这两类缺陷在编辑器里看不出来，只有导出 PDF 才暴露
 - 文档差异清单（新增 / 删除 / 改名）
 - 更新后的 §3.1、§3.5、§3.7、§5.2、§8.1
 
@@ -51,6 +52,7 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 - [ ] §8.1 追溯矩阵无失效行
 - [ ] 本次同步已写入 usage-log
 - [ ] 接口契约已比对：`python scripts/check-api-contract.py <源码包根> ../docs/api/openapi.yaml` → [OK]
+- [ ] 表格结构自检：`python scripts/check-md-tables.py 01-架构设计文档/架构设计说明书.md` → [OK]（列数一致 + 围栏平衡）
 - [ ] 页数核对已跑：`python scripts/md2docx.py 01-架构设计文档/架构设计说明书.md 12 1.5` → 导出 PDF 数页，落在 40–70 区间
 
 ## 7 常见错误与反例
@@ -63,3 +65,8 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 
 **错误 3：把内部私有方法写进接口表**
 §3.5 只登记对外契约；内部方法属于实现细节，写进去会让接口数量虚高。
+
+**错误 4：表格某行多了一个单元格**
+渲染出来只是"某列特别宽"，肉眼不会觉得错；导出 PDF 才发现这一行把版面撑开。
+同理，一个未闭合的 ``` 会让后面整章被吞进代码块，页数突然掉一半。
+两者都交给 `check-md-tables.py`，不要靠眼睛。

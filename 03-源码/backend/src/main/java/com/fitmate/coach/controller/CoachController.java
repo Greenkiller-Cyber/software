@@ -1,10 +1,13 @@
 package com.fitmate.coach.controller;
 
 import com.fitmate.coach.application.AuthorizationService;
+import com.fitmate.coach.application.CoachCommentService;
 import com.fitmate.coach.application.CoachQueryService;
+import com.fitmate.coach.application.dto.CoachCommentVO;
 import com.fitmate.coach.application.dto.CoachMemberVO;
 import com.fitmate.coach.application.dto.MemberSummaryVO;
 import com.fitmate.coach.application.dto.MyAuthorizationVO;
+import com.fitmate.coach.controller.dto.CoachCommentRequest;
 import com.fitmate.coach.controller.dto.GrantAuthorizationRequest;
 import com.fitmate.coach.domain.AuthorizationScope;
 import com.fitmate.coach.domain.CoachAuthorization;
@@ -20,6 +23,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
@@ -42,10 +46,14 @@ public class CoachController {
 
     private final AuthorizationService authorizationService;
     private final CoachQueryService coachQueryService;
+    private final CoachCommentService coachCommentService;
 
-    public CoachController(AuthorizationService authorizationService, CoachQueryService coachQueryService) {
+    public CoachController(AuthorizationService authorizationService,
+                           CoachQueryService coachQueryService,
+                           CoachCommentService coachCommentService) {
         this.authorizationService = authorizationService;
         this.coachQueryService = coachQueryService;
+        this.coachCommentService = coachCommentService;
     }
 
     /**
@@ -105,6 +113,45 @@ public class CoachController {
         CurrentUser user = RequestContext.current();
         requireCoach(user);
         return Result.ok(coachQueryService.summary(user.userId(), memberId));
+    }
+
+    /**
+     * 教练给学员的某次训练 / 某条计划写点评（FR-19）。
+     *
+     * <p>403 = 没授权；404 = 对象不属于该学员；409 = 这条已经评过。
+     * 三个状态码分开，是因为教练在界面上要给出不同的提示。
+     */
+    @PostMapping("/comments")
+    public Result<CoachCommentVO> comment(@Valid @RequestBody CoachCommentRequest request) {
+        CurrentUser user = RequestContext.current();
+        requireCoach(user);
+        return Result.ok(CoachCommentVO.of(coachCommentService.comment(user.userId(),
+                request.memberId(), request.targetType(), request.targetId(),
+                request.rating(), request.content())));
+    }
+
+    /**
+     * 教练查看自己给该学员写过的点评。
+     */
+    @GetMapping("/comments")
+    public Result<List<CoachCommentVO>> comments(@RequestParam Long memberId) {
+        CurrentUser user = RequestContext.current();
+        requireCoach(user);
+        return Result.ok(coachCommentService.listForCoach(user.userId(), memberId).stream()
+                .map(CoachCommentVO::of)
+                .toList());
+    }
+
+    /**
+     * 学员查看自己收到的点评（教练姓名 + 对象类型 + 评分）。
+     */
+    @GetMapping("/comments/mine")
+    public Result<List<CoachCommentVO>> myComments() {
+        CurrentUser user = RequestContext.current();
+        requireMember(user);
+        return Result.ok(coachCommentService.listMine(user.userId()).stream()
+                .map(CoachCommentVO::of)
+                .toList());
     }
 
     private void requireMember(CurrentUser user) {

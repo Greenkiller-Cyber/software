@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchTonnage } from '@/api/endpoints'
-import type { TonnageSeries } from '@/api/types'
+import { fetchMyComments, fetchTonnage } from '@/api/endpoints'
+import type { CoachCommentVO, TonnageSeries } from '@/api/types'
 import TonnageChart from '@/components/TonnageChart.vue'
 
 const router = useRouter()
 const loading = ref(false)
 const range = ref(14)
 const series = ref<TonnageSeries | null>(null)
+const comments = ref<CoachCommentVO[]>([])
 
 function toDate(d: Date): string {
   const y = d.getFullYear()
@@ -26,6 +27,12 @@ async function load() {
     series.value = await fetchTonnage(toDate(from), toDate(to))
   } finally {
     loading.value = false
+  }
+  // 点评失败不影响概览：这里单独兜住，避免一个 403 把整页打成空
+  try {
+    comments.value = (await fetchMyComments()).slice(0, 3)
+  } catch {
+    comments.value = []
   }
 }
 
@@ -78,6 +85,30 @@ onMounted(load)
           {{ avgPerDay.toLocaleString() }}<span class="fm-stat__unit">kg</span>
         </div>
         <div class="fm-stat__hint">按有训练的天数平均</div>
+      </div>
+    </div>
+
+    <div v-if="comments.length" class="fm-card">
+      <div class="fm-card__head">
+        教练点评
+        <span class="fm-card__hint">最近 {{ comments.length }} 条</span>
+      </div>
+      <div class="fm-card__body">
+        <div v-for="c in comments" :key="c.id" class="dash-comment">
+          <div class="dash-comment__meta">
+            <strong>{{ c.coachName ?? '教练' }}</strong>
+            <el-tag size="small" effect="plain">{{ c.targetLabel }} #{{ c.targetId }}</el-tag>
+            <el-rate
+              v-if="c.rating"
+              :model-value="c.rating"
+              disabled
+              size="small"
+              class="dash-comment__rate"
+            />
+            <span class="dash-comment__time">{{ c.createdAt?.slice(0, 10) }}</span>
+          </div>
+          <p class="dash-comment__text">{{ c.content }}</p>
+        </div>
       </div>
     </div>
 

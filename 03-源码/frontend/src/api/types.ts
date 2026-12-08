@@ -172,6 +172,21 @@ export interface CoachOptionVO {
   intro: string | null
 }
 
+/** 教练点评，与 CoachCommentVO 对应 */
+export interface CoachCommentVO {
+  id: number
+  coachId: number
+  coachName: string | null
+  memberId: number
+  memberName: string | null
+  targetType: 'SESSION' | 'PLAN'
+  targetLabel: string
+  targetId: number
+  rating: number | null
+  content: string
+  createdAt: string
+}
+
 /** 徽章，与 BadgeVO 对应 */
 export interface BadgeVO {
   code: string
