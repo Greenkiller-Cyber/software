@@ -29,7 +29,14 @@
 │       │       ├── V2__seed.sql        # 账号/动作/授权等基础演示数据
 │       │       ├── V3__demo_history.sql # 30 天训练明细 + 回填日统计
 │       │       ├── V4__seed_template.sql # 两套已上架模板
-│       │       └── V5__seed_pending_template.sql # 一条待审草稿（演示审核流用）
+│       │       ├── V5__seed_pending_template.sql # 一条待审草稿（演示审核流用）
+│       │       ├── V6__seed_badges.sql   # 6 枚徽章定义
+│       │       ├── V7__fix_consume_log_key.sql # 幂等表唯一键修正
+│       │       ├── V8__coach_comment.sql # 教练点评（FR-19）
+│       │       ├── V9__backfill_plan_day_done.sql # 回填已完成训练日的状态
+│       │       ├── V10__session_note.sql # 训练笔记与照片（FR-16）
+│       │       ├── V11__coach_request.sql # 带训/答疑申请（FR-20）
+│       │       └── V12__seed_coach_request_note.sql # 申请与笔记的演示数据
 ├── frontend/                      # Vue 3 + Vite：11 个页面（会员 / 教练 / 管理员）
 │   ├── src/api/                   # axios 封装与接口函数
 │   ├── src/stores/                # Pinia（认证状态）
@@ -38,6 +45,7 @@
 │   └── src/components/            # ECharts 封装
 ├── deploy/                        # 云服务器部署：nginx.conf、systemd 单元、deploy.sh、push.ps1、env.example
 ├── build-release.ps1              # 一条命令打发布包（jar + dist + db + deploy）
+├── scripts/smoke-test.py          # 端到端冒烟：真打 HTTP 跑 13 条主流程
 ├── docs/api/openapi.yaml          # 接口契约
 └── docker-compose.yml             # 可选：本地起 MySQL（Redis/MQ 段为模板，本期未启用）
 ```
@@ -81,6 +89,13 @@ mysql -u root -p fitmate < backend/src/main/resources/db/V3__demo_history.sql
 mysql -u root -p fitmate < backend/src/main/resources/db/V4__seed_template.sql
 # 3.8 一条待审草稿（演示"提交审核 → 驳回 → 重提 → 通过"用）
 mysql -u root -p fitmate < backend/src/main/resources/db/V5__seed_pending_template.sql
+# 3.9 徽章定义 + 增量表（点评 / 笔记 / 申请）+ 它们的演示数据
+mysql -u root -p fitmate < backend/src/main/resources/db/V6__seed_badges.sql
+mysql -u root -p fitmate < backend/src/main/resources/db/V8__coach_comment.sql
+mysql -u root -p fitmate < backend/src/main/resources/db/V10__session_note.sql
+mysql -u root -p fitmate < backend/src/main/resources/db/V11__coach_request.sql
+mysql -u root -p fitmate < backend/src/main/resources/db/V12__seed_coach_request_note.sql
+#     V7 / V9 是修正与回填脚本，V1 建表后已由 V1 的最终形态覆盖，全新库无需单独执行
 
 # 若中文被控制台代码页弄乱（报 Data too long / 乱码），改用 source + 显式字符集：
 #   mysql -u root -p fitmate --default-character-set=utf8mb4 -e "source <绝对路径>/V2__seed.sql"
@@ -106,6 +121,18 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 > 另外前端 dev server 绑定的是 IPv6 回环，**用 `http://localhost:5173` 打开**，不要用 `127.0.0.1`。
 
 ### 3 验证
+
+**先跑一遍冒烟，再看下表**（一条命令走完 13 条主流程，30 秒内出结论）：
+
+```bash
+python scripts/smoke-test.py                       # 默认 http://127.0.0.1:9080
+python scripts/smoke-test.py --base http://主机:9080
+```
+
+输出每行 `[PASS]` / `[FAIL]` 加关键字段值，末行汇总 `13/13 通过`。
+它比单元测试多覆盖一层：**注解、拦截器、JSON 序列化、数据库约束** ——
+这些在 JUnit 里全是绿的，只有打真接口才会暴露（例如漏了 `@RequestParam`、
+或者 DTO 字段名与前端对不上）。
 
 | 项 | 地址 | 预期 |
 |----|------|------|
@@ -171,14 +198,14 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 >
 > Windows 下没有 `jq` 时，直接从上一步 JSON 里复制 `data.token` 即可。
 
-### 4 已实现状态（2026-12-05，已在 MySQL 8.0.45 上实测）
+### 4 已实现状态（2026-12-10，已在 MySQL 8.0.45 上实测）
 
 | 能力 | 状态 | 证据 |
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
 | 单元测试 | ✅ | **177 个用例 / 22 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 80.6%（application + domain） |
-| 建表脚本 | ✅ | `V1__init.sql` + 增量 `V6~V8` 在 MySQL 8.0.45 上建成 **20 张表**（含生成列索引） |
+| 建表脚本 | ✅ | `V1__init.sql`（19 张）+ 增量 `V8/V10/V11` 在 MySQL 8.0.45 上建成 **22 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
 | 打卡链路 | ✅ | 记录 → `t_outbox` → 中继 → `t_daily_stat`，实测见下表 |
@@ -465,3 +492,6 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
 - [ ] 单测可一键运行且 ≥10 个用例（当前 **177 个 / 22 个测试类** ✅）
+- [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **13/13**（服务需已启动）
+- [ ] 表结构与文档一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-ddl-doc-sync.py backend/src/main/resources/db ../01-架构设计文档/架构设计说明书.md` → `[OK]`
+- [ ] 接口契约一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-api-contract.py backend/src/main/java/com/fitmate docs/api/openapi.yaml` → `[OK]`（49 = 49）
