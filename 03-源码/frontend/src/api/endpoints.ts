@@ -46,48 +46,48 @@ export function createCoachRequest(payload: {
   content: string
   preferredDate?: string | null
 }) {
-  return http.post<CoachRequestVO>('/coach/requests', payload).then((r) => r.data)
+  return http.post<CoachRequestVO>('/v1/coach/requests', payload).then((r) => r.data)
 }
 
 export function fetchMyCoachRequests() {
-  return http.get<CoachRequestVO[]>('/coach/requests/mine').then((r) => r.data)
+  return http.get<CoachRequestVO[]>('/v1/coach/requests/mine').then((r) => r.data)
 }
 
 export function fetchCoachRequestInbox() {
-  return http.get<CoachRequestVO[]>('/coach/requests/inbox').then((r) => r.data)
+  return http.get<CoachRequestVO[]>('/v1/coach/requests/inbox').then((r) => r.data)
 }
 
 export function acceptCoachRequest(requestId: number) {
-  return http.post<CoachRequestVO>(`/coach/requests/${requestId}/accept`).then((r) => r.data)
+  return http.post<CoachRequestVO>(`/v1/coach/requests/${requestId}/accept`).then((r) => r.data)
 }
 
 export function completeCoachRequest(requestId: number, reply: string) {
   return http
-    .post<CoachRequestVO>(`/coach/requests/${requestId}/complete`, { reply })
+    .post<CoachRequestVO>(`/v1/coach/requests/${requestId}/complete`, { reply })
     .then((r) => r.data)
 }
 
 export function cancelCoachRequest(requestId: number) {
-  return http.post<CoachRequestVO>(`/coach/requests/${requestId}/cancel`).then((r) => r.data)
+  return http.post<CoachRequestVO>(`/v1/coach/requests/${requestId}/cancel`).then((r) => r.data)
 }
 
 /** 训练笔记（FR-16）：没写过时返回空对象，不抛 404 */
 export function fetchSessionNote(sessionId: number) {
-  return http.get<SessionNoteVO>(`/sessions/${sessionId}/note`).then((r) => r.data)
+  return http.get<SessionNoteVO>(`/v1/sessions/${sessionId}/note`).then((r) => r.data)
 }
 
 export function saveSessionNote(
   sessionId: number,
   payload: { note: string | null; photoUrls: string[] },
 ) {
-  return http.put<SessionNoteVO>(`/sessions/${sessionId}/note`, payload).then((r) => r.data)
+  return http.put<SessionNoteVO>(`/v1/sessions/${sessionId}/note`, payload).then((r) => r.data)
 }
 
 export function uploadSessionPhoto(sessionId: number, file: File) {
   const form = new FormData()
   form.append('file', file)
   return http
-    .post<SessionNoteVO>(`/sessions/${sessionId}/photos`, form, {
+    .post<SessionNoteVO>(`/v1/sessions/${sessionId}/photos`, form, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     .then((r) => r.data)
@@ -96,7 +96,7 @@ export function uploadSessionPhoto(sessionId: number, file: File) {
 /** 肌群平衡（FR-22） */
 export function fetchMuscleBalance(params: { from?: string; to?: string } = {}) {
   return http
-    .get<MuscleBalanceVO>('/stats/muscle-balance', { params })
+    .get<MuscleBalanceVO>('/v1/stats/muscle-balance', { params })
     .then((r) => r.data)
 }
 
