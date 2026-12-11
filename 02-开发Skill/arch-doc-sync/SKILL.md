@@ -44,6 +44,10 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 - `structure.md`：当前代码的模块 / 分层 / 文件数清单
 - `md2docx.py`（`scripts/`）：把说明书排成 DOCX 以便导出 PDF 核对页数（任务书"40–70 页"硬指标）
 - `check-api-contract.py`（`scripts/`）：比对 Controller 注解与 `openapi.yaml` 的端点集合，差集非空即失败
+- `check-frontend-api.py`（`scripts/`）：把前端 `endpoints.ts` 的每个调用按 `baseURL` 拼成完整路径，
+  再和后端 Controller 的真实路由逐一匹配。**这是唯一能发现"前端写错路径"的检查** ——
+  契约脚本只看后端与 openapi，TypeScript 只看类型，两者都不会发现 URL 少一段
+  （本项目就出过：10 条新接口漏了 `/v1/`，页面直接报"接口不存在"）
 - `check-md-tables.py`（`scripts/`）：校验所有 Markdown 表格的列数一致性与代码块围栏平衡 —— 这两类缺陷在编辑器里看不出来，只有导出 PDF 才暴露
 - `check-ddl-doc-sync.py`（`scripts/`）：解析所有 `V*.sql` 的建表语句与说明书的字典表，**双向**比对
   "表有没有小节、列有没有写全"。单向检查只能发现"文档漏写"，发现不了"文档写了代码里没有的表" ——
@@ -62,6 +66,7 @@ description: 在【项目名】中把源码结构反向同步到架构设计文�
 - [ ] 表格结构自检：`python scripts/check-md-tables.py 01-架构设计文档/架构设计说明书.md` → [OK]（列数一致 + 围栏平衡）
 - [ ] 页数核对已跑：`python scripts/md2docx.py 01-架构设计文档/架构设计说明书.md 11 1.4` → 导出 PDF 数页，落在 40–70 区间
 - [ ] 表结构一致性已跑：`python scripts/check-ddl-doc-sync.py 03-源码/backend/src/main/resources/db 01-架构设计文档/架构设计说明书.md` → [OK]（表与字段双向差集为空）
+- [ ] 前端调用一致性已跑：`python scripts/check-frontend-api.py 03-源码/backend/src/main/java/com/fitmate 03-源码/frontend/src/api/endpoints.ts --frontend-client 03-源码/frontend/src/api/client.ts` → [OK]（无"调用了不存在的接口"）
 
 ## 7 常见错误与反例
 

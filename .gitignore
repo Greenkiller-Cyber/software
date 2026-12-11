@@ -16,6 +16,7 @@ node_modules/
 03-源码/backend/uploads/
 uploads/
 .tmp/
+.tmp-build/
 dist/
 build/
 npm-debug.log*

@@ -495,3 +495,5 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **13/13**（服务需已启动）
 - [ ] 表结构与文档一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-ddl-doc-sync.py backend/src/main/resources/db ../01-架构设计文档/架构设计说明书.md` → `[OK]`
 - [ ] 接口契约一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-api-contract.py backend/src/main/java/com/fitmate docs/api/openapi.yaml` → `[OK]`（49 = 49）
+- [ ] 前端调用都能命中后端路由：`python ../02-开发Skill/arch-doc-sync/scripts/check-frontend-api.py backend/src/main/java/com/fitmate frontend/src/api/endpoints.ts --frontend-client frontend/src/api/client.ts` → `[OK]`
+      （**改了 `endpoints.ts` 必跑**：路径少一段前缀时 TypeScript 与后端契约都发现不了，只会在页面上报"接口不存在"）
