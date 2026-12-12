@@ -15,6 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +49,8 @@ class AuthServiceTest {
         // 测试里用 cost=4 加速；生产为 10（SecurityBeans）
         encoder = new BCryptPasswordEncoder(4);
         JwtService jwt = new JwtService("test-secret-0123456789-abcdefghijklmn", 3600);
-        authService = new AuthService(userRepository, profileRepository, encoder, phoneCodec, jwt);
+        authService = new AuthService(userRepository, profileRepository, encoder, phoneCodec, jwt,
+                new LoginThrottle(Clock.fixed(Instant.parse("2026-12-12T08:00:00Z"), ZoneOffset.UTC)));
     }
 
     @Test
@@ -54,7 +58,7 @@ class AuthServiceTest {
     void loginSuccess() {
         seedUser(Role.MEMBER, UserStatus.ACTIVE);
 
-        AuthResult result = authService.login(new LoginCommand(PHONE, RAW_PASSWORD));
+        AuthResult result = authService.login(new LoginCommand(PHONE, RAW_PASSWORD), "127.0.0.1");
 
         assertThat(result.token()).isNotBlank();
         assertThat(result.role()).isEqualTo("MEMBER");
@@ -68,7 +72,7 @@ class AuthServiceTest {
         seedUser(Role.MEMBER, UserStatus.ACTIVE);
 
         BizException ex = catchThrowableOfType(
-                () -> authService.login(new LoginCommand(PHONE, "wrong-password")), BizException.class);
+                () -> authService.login(new LoginCommand(PHONE, "wrong-password"), "127.0.0.1"), BizException.class);
 
         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED);
         assertThat(ex.getMessage()).isEqualTo("手机号或密码错误");
@@ -78,7 +82,7 @@ class AuthServiceTest {
     @DisplayName("手机号未注册 → 同样的 401 与同样的提示（防枚举）")
     void loginUnknownPhone() {
         BizException ex = catchThrowableOfType(
-                () -> authService.login(new LoginCommand("13900000000", RAW_PASSWORD)), BizException.class);
+                () -> authService.login(new LoginCommand("13900000000", RAW_PASSWORD), "10.0.0.9"), BizException.class);
 
         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED);
         assertThat(ex.getMessage()).isEqualTo("手机号或密码错误");
@@ -90,7 +94,7 @@ class AuthServiceTest {
         seedUser(Role.MEMBER, UserStatus.DISABLED);
 
         BizException ex = catchThrowableOfType(
-                () -> authService.login(new LoginCommand(PHONE, RAW_PASSWORD)), BizException.class);
+                () -> authService.login(new LoginCommand(PHONE, RAW_PASSWORD), "127.0.0.1"), BizException.class);
 
         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
     }

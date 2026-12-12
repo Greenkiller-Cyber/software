@@ -46,18 +46,21 @@ public class AuthService {
     private final MemberProfileRepository memberProfileRepository;
     private final PasswordEncoder passwordEncoder;
     private final PhoneCodec phoneCodec;
+    private final LoginThrottle loginThrottle;
     private final JwtService jwtService;
 
     public AuthService(UserRepository userRepository,
                        MemberProfileRepository memberProfileRepository,
                        PasswordEncoder passwordEncoder,
                        PhoneCodec phoneCodec,
-                       JwtService jwtService) {
+                       JwtService jwtService,
+                       LoginThrottle loginThrottle) {
         this.userRepository = userRepository;
         this.memberProfileRepository = memberProfileRepository;
         this.passwordEncoder = passwordEncoder;
         this.phoneCodec = phoneCodec;
         this.jwtService = jwtService;
+        this.loginThrottle = loginThrottle;
     }
 
     /**
@@ -65,22 +68,28 @@ public class AuthService {
      * 只读事务下连接被设为 read-only，MySQL 会直接拒绝写入。
      */
     @Transactional
-    public AuthResult login(LoginCommand command) {
+    public AuthResult login(LoginCommand command, String clientIp) {
         String phone = normalizePhone(command.phone());
         String rawPassword = command.password() == null ? "" : command.password();
+
+        // 先查限流再碰密码：超限时连 BCrypt 都不做，否则限流反而成了攻击者的算力放大器
+        loginThrottle.checkAllowed(phone, clientIp);
 
         User user = userRepository.findByPhoneHash(phoneCodec.hash(phone)).orElse(null);
         if (user == null) {
             // 消耗一次同等成本的哈希运算，抹平"手机号未注册"的响应时间差异
             passwordEncoder.matches(rawPassword, DUMMY_HASH);
+            loginThrottle.onFailure(phone, clientIp);
             throw new BizException(ErrorCode.UNAUTHORIZED, "手机号或密码错误");
         }
         if (!passwordEncoder.matches(rawPassword, user.passwordHash())) {
+            loginThrottle.onFailure(phone, clientIp);
             throw new BizException(ErrorCode.UNAUTHORIZED, "手机号或密码错误");
         }
         if (!user.canLogin()) {
             throw new BizException(ErrorCode.FORBIDDEN, "账号已被禁用，请联系管理员");
         }
+        loginThrottle.onSuccess(phone, clientIp);
         userRepository.touchLastLogin(user.id());
         log.info("登录成功 userId={} role={}", user.id(), user.role());
         return toResult(user);

@@ -9,6 +9,7 @@ import com.fitmate.account.controller.dto.MeVO;
 import com.fitmate.account.controller.dto.RegisterRequest;
 import com.fitmate.common.Result;
 import com.fitmate.common.security.RequestContext;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,8 +31,11 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public Result<AuthResult> login(@Valid @RequestBody LoginRequest request) {
-        return Result.ok(authService.login(new LoginCommand(request.phone(), request.password())));
+    public Result<AuthResult> login(@Valid @RequestBody LoginRequest request,
+                                    HttpServletRequest servletRequest) {
+        return Result.ok(authService.login(
+                new LoginCommand(request.phone(), request.password()),
+                com.fitmate.common.security.ClientIp.of(servletRequest)));
     }
 
     @PostMapping("/register")

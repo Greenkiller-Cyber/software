@@ -176,7 +176,7 @@ python scripts/smoke-test.py --base http://主机:9080
 | 审核决策 | `POST /api/v1/audits/{id}/decision` | `{pass, comment}`；驳回必填理由；重复处理 409 |
 | 运营看板 | `GET /api/v1/admin/overview` | 仅 ADMIN；8 个聚合指标，一次查询 |
 | 周报 | `GET /api/v1/reports/weekly/{weekStart}` | 归一到周一；已结束周读快照，本周实时 |
-| 健康检查 | `GET /actuator/health` | 只暴露 health/info/metrics；`/actuator/env` 为 404 |
+| 健康检查 | `GET /actuator/health` | 只暴露 health/info；`/actuator/env`、`/actuator/metrics` 均为 404 |
 | 前端 | `http://localhost:5173` | 第 9 周起可用 |
 | 接口文档 | `03-源码/docs/api/openapi.yaml` | 用 Apifox / Swagger Editor 打开 |
 
@@ -204,7 +204,7 @@ python scripts/smoke-test.py --base http://主机:9080
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | **177 个用例 / 22 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 80.6%（application + domain） |
+| 单元测试 | ✅ | **184 个用例 / 23 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 80.8%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql`（19 张）+ 增量 `V8/V10/V11` 在 MySQL 8.0.45 上建成 **22 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -491,7 +491,7 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 **177 个 / 22 个测试类** ✅）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **184 个 / 23 个测试类** ✅）
 - [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **13/13**（服务需已启动）
 - [ ] 表结构与文档一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-ddl-doc-sync.py backend/src/main/resources/db ../01-架构设计文档/架构设计说明书.md` → `[OK]`
 - [ ] 接口契约一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-api-contract.py backend/src/main/java/com/fitmate docs/api/openapi.yaml` → `[OK]`（49 = 49）

@@ -33,6 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SessionNoteServiceTest {
 
+    /** 真实 PNG 文件头（89 50 4E 47 0D 0A 1A 0A）：只信 Content-Type 的时代已经过去了。 */
+    private static final byte[] PNG_BYTES = {
+            (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R'};
+
+    /** 真实 JPEG 文件头（FF D8 FF E0）。 */
+    private static final byte[] JPEG_BYTES = {
+            (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1};
+
     private static final Long MEMBER = 1L;
     private static final Long SESSION = 11L;
 
@@ -131,7 +139,7 @@ class SessionNoteServiceTest {
     @Test
     @DisplayName("上传成功：存储端口返回的 URL 追加进笔记，扩展名按类型推导")
     void uploadAppendsPhoto() {
-        SessionNote note = service.uploadPhoto(MEMBER, SESSION, "IMG_0001.JPG", "image/png", new byte[]{9, 9});
+        SessionNote note = service.uploadPhoto(MEMBER, SESSION, "IMG_0001.JPG", "image/png", PNG_BYTES);
 
         assertEquals(1, note.photoUrls().size());
         assertTrue(note.photoUrls().get(0).startsWith("/files/session-11/"));
@@ -146,8 +154,21 @@ class SessionNoteServiceTest {
                 LocalDateTime.now(), LocalDateTime.now());
 
         assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
-                () -> service.uploadPhoto(MEMBER, SESSION, "a.jpg", "image/jpeg", new byte[]{1}))
+                () -> service.uploadPhoto(MEMBER, SESSION, "a.jpg", "image/jpeg", JPEG_BYTES))
                 .getErrorCode());
+    }
+
+    @Test
+    @DisplayName("文件头与声明类型不符：400（防「任意字节标成图片」绕过）")
+    void rejectsFakeImage() {
+        assertEquals(ErrorCode.PARAM_INVALID, assertThrows(BizException.class,
+                () -> service.uploadPhoto(MEMBER, SESSION, "a.jpg", "image/jpeg", PNG_BYTES))
+                .getErrorCode(), "PNG 的内容不能冒充 JPEG");
+
+        byte[] html = "<html><script>alert(1)</script></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(ErrorCode.PARAM_INVALID, assertThrows(BizException.class,
+                () -> service.uploadPhoto(MEMBER, SESSION, "a.png", "image/png", html))
+                .getErrorCode(), "HTML 冒充图片必须被拒");
     }
 
     @Test

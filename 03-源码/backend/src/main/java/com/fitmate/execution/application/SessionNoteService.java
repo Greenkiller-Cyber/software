@@ -114,6 +114,11 @@ public class SessionNoteService {
             throw new BizException(ErrorCode.PARAM_INVALID, "只支持 JPG / PNG / WebP 图片");
         }
 
+        if (!looksLikeImage(bytes, type)) {
+            throw new BizException(ErrorCode.PARAM_INVALID,
+                    "文件内容与声明的图片类型不符，只接受真实的 JPG / PNG / WebP");
+        }
+
         String extension = switch (type) {
             case "image/png" -> PhotoStoragePort.PNG;
             case "image/webp" -> PhotoStoragePort.WEBP;
@@ -128,6 +133,38 @@ public class SessionNoteService {
 
         String url = photoStorage.store(sessionId, extension, bytes);
         return noteRepository.appendPhoto(sessionId, memberId, url);
+    }
+
+    /**
+     * 校验文件头（magic bytes）。
+     *
+     * <p>只看 Content-Type 是不够的：客户端可以把任意字节标成 `image/png`，
+     * 落盘后由 `/files/**` 以 `image/png` 发出去 —— 这就是一条"限制绕过"的通道。
+     * 这里按真实文件头判断，声明与内容不符直接 400。
+     */
+    private static boolean looksLikeImage(byte[] bytes, String type) {
+        if (bytes == null || bytes.length < 12) {
+            return false;
+        }
+        return switch (type) {
+            case "image/png" -> matches(bytes, 0, new int[]{0x89, 0x50, 0x4E, 0x47});
+            case "image/jpeg" -> matches(bytes, 0, new int[]{0xFF, 0xD8, 0xFF});
+            case "image/webp" -> matches(bytes, 0, new int[]{0x52, 0x49, 0x46, 0x46})
+                    && matches(bytes, 8, new int[]{0x57, 0x45, 0x42, 0x50});
+            default -> false;
+        };
+    }
+
+    private static boolean matches(byte[] bytes, int offset, int[] expected) {
+        if (bytes.length < offset + expected.length) {
+            return false;
+        }
+        for (int i = 0; i < expected.length; i++) {
+            if ((bytes[offset + i] & 0xFF) != expected[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 我最近的笔记（按会话时间倒序），用于"训练日志"视图。 */
