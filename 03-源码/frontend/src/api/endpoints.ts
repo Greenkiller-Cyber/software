@@ -264,6 +264,15 @@ export function submitQualification(payload: {
   return http.post<never, CoachQualificationVO>('/v1/coach/qualification', payload)
 }
 
+/** 管理员手动触发周报批量生成（幂等；缺省为上一周）。 */
+export function batchWeeklyReports(weekStart?: string): Promise<{ weekStart: string; weekEnd: string; count: number }> {
+  return http.post<never, { weekStart: string; weekEnd: string; count: number }>(
+    '/v1/admin/reports/batch',
+    null,
+    { params: { weekStart } },
+  )
+}
+
 /** 下架已上架的模板：管理员可下架任意模板，教练只能下架自己的。 */
 export function offlineTemplate(id: number) {
   return http.post<never, TemplateBriefVO>(`/v1/templates/${id}/offline`)

@@ -994,6 +994,22 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
 
+  /api/v1/admin/reports/batch:
+    post:
+      operationId: batchWeeklyReports
+      tags: [admin]
+      summary: 手动触发周报批量生成（幂等，补定时任务只能等下周的缺口）
+      parameters:
+        - name: weekStart
+          in: query
+          required: false
+          description: 该周任意一天，服务端归一化到周一；缺省为上一周
+          schema: {type: string, format: date}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
   /api/v1/admin/overview:
     get:
       operationId: getAdminOverview

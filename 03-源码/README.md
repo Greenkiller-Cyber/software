@@ -45,7 +45,7 @@
 │   └── src/components/            # ECharts 封装
 ├── deploy/                        # 云服务器部署：nginx.conf、systemd 单元、deploy.sh、push.ps1、env.example
 ├── build-release.ps1              # 一条命令打发布包（jar + dist + db + deploy）
-├── scripts/smoke-test.py          # 端到端冒烟：真打 HTTP 跑 13 条主流程
+├── scripts/smoke-test.py          # 端到端冒烟：真打 HTTP 跑 14 条主流程
 ├── docs/api/openapi.yaml          # 接口契约
 └── docker-compose.yml             # 可选：本地起 MySQL（Redis/MQ 段为模板，本期未启用）
 ```
@@ -122,14 +122,14 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 
 ### 3 验证
 
-**先跑一遍冒烟，再看下表**（一条命令走完 13 条主流程，30 秒内出结论）：
+**先跑一遍冒烟，再看下表**（一条命令走完 14 条主流程，30 秒内出结论）：
 
 ```bash
 python scripts/smoke-test.py                       # 默认 http://127.0.0.1:9080
 python scripts/smoke-test.py --base http://主机:9080
 ```
 
-输出每行 `[PASS]` / `[FAIL]` 加关键字段值，末行汇总 `13/13 通过`。
+输出每行 `[PASS]` / `[FAIL]` 加关键字段值，末行汇总 `14/14 通过`。
 它比单元测试多覆盖一层：**注解、拦截器、JSON 序列化、数据库约束** ——
 这些在 JUnit 里全是绿的，只有打真接口才会暴露（例如漏了 `@RequestParam`、
 或者 DTO 字段名与前端对不上）。
@@ -492,7 +492,7 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
 - [ ] 单测可一键运行且 ≥10 个用例（当前 **184 个 / 23 个测试类** ✅）
-- [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **13/13**（服务需已启动）
+- [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **14/14**（服务需已启动）
 - [ ] 表结构与文档一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-ddl-doc-sync.py backend/src/main/resources/db ../01-架构设计文档/架构设计说明书.md` → `[OK]`
 - [ ] 接口契约一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-api-contract.py backend/src/main/java/com/fitmate docs/api/openapi.yaml` → `[OK]`（49 = 49）
 - [ ] 前端调用都能命中后端路由：`python ../02-开发Skill/arch-doc-sync/scripts/check-frontend-api.py backend/src/main/java/com/fitmate frontend/src/api/endpoints.ts --frontend-client frontend/src/api/client.ts` → `[OK]`

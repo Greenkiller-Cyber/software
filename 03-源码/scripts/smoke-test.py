@@ -16,6 +16,7 @@
   4. 计划与完成度       10. 教练点评（FR-19）
   5. 开练 → 记组 → 结束 11. 带训/答疑申请四态流转（FR-20）
   6. 容量与肌群平衡     12. 管理员总览与审核队列
+                        13. 周报批量生成（管理员手动触发）
 
 断言口径：只看"业务语义是否成立"（状态码 + 关键字段），不比对具体数值 ——
 数值跟着演示数据变，写死会让这份脚本三天后就没人敢跑。
@@ -206,6 +207,16 @@ def main():
          s == 200 and s2 == 200 and data.get("memberCount", 0) > 0,
          "会员 %s / 教练 %s / 待审 %s"
          % (data.get("memberCount"), data.get("coachCount"), data.get("pendingAuditCount")))
+
+    # 13. 周报批量生成（管理员手动触发，幂等）
+    s, batch = call("POST", "/api/v1/admin/reports/batch", admin)
+    body = batch.get("data") or {}
+    s_forbidden, _ = call("POST", "/api/v1/admin/reports/batch", member)
+    s_bad, _ = call("POST", "/api/v1/admin/reports/batch?weekStart=2026-13-40", admin)
+    step("周报批量生成（管理员）",
+         s == 200 and body.get("count", -1) >= 0 and s_forbidden == 403 and s_bad == 400,
+         "weekStart=%s 生成 %s 份；会员调用 %s；非法日期 %s"
+         % (body.get("weekStart"), body.get("count"), s_forbidden, s_bad))
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

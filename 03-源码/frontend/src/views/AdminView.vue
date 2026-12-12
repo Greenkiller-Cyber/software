@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { decideAudit, fetchAdminOverview, fetchAuditQueue } from '@/api/endpoints'
+import { batchWeeklyReports, decideAudit, fetchAdminOverview, fetchAuditQueue } from '@/api/endpoints'
 import type { AdminOverviewVO, AuditQueueItemVO } from '@/api/types'
 
 /**
@@ -13,6 +13,22 @@ const loading = ref(false)
 const overview = ref<AdminOverviewVO | null>(null)
 const queue = ref<AuditQueueItemVO[]>([])
 const busyId = ref<number | null>(null)
+
+/** 周报批量生成：定时任务是周一 02:00，这里给一个可手动重放的入口（幂等）。 */
+const weekStart = ref('')
+const batchBusy = ref(false)
+const batchResult = ref<string>('')
+
+async function runBatchReports() {
+  batchBusy.value = true
+  try {
+    const r = await batchWeeklyReports(weekStart.value || undefined)
+    batchResult.value = `${r.weekStart} ~ ${r.weekEnd} 共生成 ${r.count} 份`
+    ElMessage.success('周报已生成')
+  } finally {
+    batchBusy.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -136,6 +152,30 @@ onMounted(load)
       </el-table>
     </el-card>
 
+    <el-card shadow="never" class="block">
+      <template #header>
+        <div class="card-head">
+          <span>周报运维</span>
+          <el-tag effect="plain" type="info">幂等可重放</el-tag>
+        </div>
+      </template>
+      <p class="muted">
+        定时任务每周一 02:00 生成上一周；演示或排障时不必等到下周，这里可以指定任意一周重放。
+        底层是 upsert，同一周重复执行只覆盖内容、不会重复计数。
+      </p>
+      <div class="batch-row">
+        <el-date-picker
+          v-model="weekStart"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="留空 = 上一周"
+          style="width: 190px"
+        />
+        <el-button type="primary" :loading="batchBusy" @click="runBatchReports">生成周报</el-button>
+        <span v-if="batchResult" class="batch-result">{{ batchResult }}</span>
+      </div>
+    </el-card>
+
     <el-card shadow="never">
       <template #header>看板口径</template>
       <p>
@@ -150,6 +190,18 @@ onMounted(load)
 </template>
 
 <style scoped>
+.batch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.batch-result {
+  color: var(--el-color-success);
+  font-size: 13px;
+}
+
 .page__head {
   display: flex;
   align-items: flex-start;

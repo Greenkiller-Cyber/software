@@ -13,15 +13,23 @@ import com.fitmate.common.ErrorCode;
 import com.fitmate.common.Result;
 import com.fitmate.common.security.CurrentUser;
 import com.fitmate.common.security.RequestContext;
+import com.fitmate.stats.application.WeeklyReportService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAdjusters;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 管理端接口：模板提交审核、待审队列、审核决定、运营看板。
@@ -34,9 +42,11 @@ import java.util.List;
 public class AdminController {
 
     private final AuditService auditService;
+    private final WeeklyReportService weeklyReportService;
 
-    public AdminController(AuditService auditService) {
+    public AdminController(AuditService auditService, WeeklyReportService weeklyReportService) {
         this.auditService = auditService;
+        this.weeklyReportService = weeklyReportService;
     }
 
     /**
@@ -115,6 +125,44 @@ public class AdminController {
         requireAdmin(user);
         return Result.ok(AuditTaskVO.from(
                 auditService.decide(id, user.userId(), request.pass(), request.comment())));
+    }
+
+    /**
+     * 手动触发周报批量生成（补 FR-30 只能等定时任务的缺口）。
+     *
+     * <p>为什么需要它：定时任务固定在周一 02:00，演示与排障时"等下周"不现实；
+     * 学员端只有一个"看我的周报"，出问题没人能判断是数据没聚合还是生成失败。
+     * 给管理员一个可重放的入口，才能把"生成"和"查看"两件事分开验证。
+     *
+     * <p>幂等：底层是 upsert，同一周重复调用只覆盖内容，不会产生重复行。
+     */
+    @PostMapping("/admin/reports/batch")
+    public Result<Map<String, Object>> batchWeeklyReports(
+            @RequestParam(required = false) String weekStart) {
+        CurrentUser user = RequestContext.current();
+        requireRoles(user, "该操作仅限管理员执行", "ADMIN");
+
+        LocalDate target;
+        if (weekStart == null || weekStart.isBlank()) {
+            target = LocalDate.now()
+                    .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                    .minusWeeks(1);
+        } else {
+            try {
+                target = LocalDate.parse(weekStart.trim());
+            } catch (DateTimeParseException e) {
+                throw new BizException(ErrorCode.PARAM_INVALID, "weekStart 需为 YYYY-MM-DD");
+            }
+        }
+        LocalDate monday = target.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+
+        int count = weeklyReportService.generateForAll(monday);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("weekStart", monday.toString());
+        body.put("weekEnd", monday.plusDays(6).toString());
+        body.put("count", count);
+        return Result.ok(body);
     }
 
     /**
