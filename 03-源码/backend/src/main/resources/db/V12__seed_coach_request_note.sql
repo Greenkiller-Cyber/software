@@ -19,7 +19,7 @@
 -- ---------------------------------------------------------------
 INSERT INTO t_coach_request
     (member_id, coach_id, type, title, content, preferred_date, status, reply, decided_at, finished_at, created_at, updated_at)
-SELECT 1, 2, 'QA', '深蹲到底时膝盖有响声，要不要换动作？',
+SELECT 1, 10, 'QA', '深蹲到底时膝盖有响声，要不要换动作？',
        '空杆下蹲到最低点右膝会「咔」一声，不疼。需要换动作还是先降深度？',
        NULL, 'COMPLETED',
        '不疼的弹响多数是髌骨轨迹问题。先做两周箱式深蹲（箱高与膝同高），每次下蹲停顿 1 秒，重量降到 60kg；还响就拍个侧面视频给我。',
@@ -31,7 +31,7 @@ WHERE NOT EXISTS (
 
 INSERT INTO t_coach_request
     (member_id, coach_id, type, title, content, preferred_date, status, reply, decided_at, finished_at, created_at, updated_at)
-SELECT 1, 2, 'TRAINING', '想约一次硬拉带练',
+SELECT 1, 10, 'TRAINING', '想约一次硬拉带练',
        '自己练硬拉总是腰先累，想起步那一下找不准，想当面看一次。',
        DATE_ADD(CURDATE(), INTERVAL 4 DAY), 'ACCEPTED', NULL,
        DATE_SUB(NOW(), INTERVAL 1 DAY), NULL,
@@ -42,7 +42,7 @@ WHERE NOT EXISTS (
 
 INSERT INTO t_coach_request
     (member_id, coach_id, type, title, content, preferred_date, status, reply, decided_at, finished_at, created_at, updated_at)
-SELECT 1, 2, 'QA', '一周四练的计划是不是排太满？',
+SELECT 1, 10, 'QA', '一周四练的计划是不是排太满？',
        '现在胸背腿肩四天连排，第三天开始就没力气了，要不要改成隔天练？',
        NULL, 'PENDING', NULL, NULL, NULL,
        DATE_SUB(NOW(), INTERVAL 6 HOUR), DATE_SUB(NOW(), INTERVAL 6 HOUR)
@@ -71,3 +71,33 @@ WHERE s.member_id = 1
   AND NOT EXISTS (SELECT 1 FROM t_session_note n WHERE n.member_id = 1)
 ORDER BY s.finished_at DESC
 LIMIT 2;
+
+-- ---------------------------------------------------------------
+-- 3. 教练点评（FR-19）：给最近一次训练补两条点评
+--
+--    t_coach_comment 上有 (coach_id, target_type, target_id) 唯一键，
+--    所以这里只在「该学员还没有任何点评」时插入，重复执行不会撞唯一键。
+--    点评必须挂在具体对象上（这次训练 / 这条计划），而不是挂在人身上 ——
+--    挂在人身上会产生"这条点评指的是哪次训练"的歧义。
+-- ---------------------------------------------------------------
+INSERT INTO t_coach_comment
+    (coach_id, member_id, target_type, target_id, rating, content, created_at, updated_at)
+SELECT 10, 1, 'SESSION', s.id, 4,
+       '卧推第三组开始肘部外展，落点偏高。下次降 5kg，把肩胛后缩做足，出杠后再找落点。',
+       DATE_ADD(s.finished_at, INTERVAL 2 HOUR), DATE_ADD(s.finished_at, INTERVAL 2 HOUR)
+FROM t_workout_session s
+WHERE s.member_id = 1 AND s.status = 'FINISHED'
+  AND NOT EXISTS (SELECT 1 FROM t_coach_comment c WHERE c.member_id = 1)
+ORDER BY s.finished_at DESC
+LIMIT 1;
+
+INSERT INTO t_coach_comment
+    (coach_id, member_id, target_type, target_id, rating, content, created_at, updated_at)
+SELECT 10, 3, 'SESSION', s.id, 5,
+       '深蹲 90kg×6 全程节奏稳定，幅度也够。可以开始加一个 back-off 组，把容量补到 5 组。',
+       DATE_ADD(s.finished_at, INTERVAL 3 HOUR), DATE_ADD(s.finished_at, INTERVAL 3 HOUR)
+FROM t_workout_session s
+WHERE s.member_id = 3 AND s.status = 'FINISHED'
+  AND NOT EXISTS (SELECT 1 FROM t_coach_comment c WHERE c.member_id = 3)
+ORDER BY s.finished_at DESC
+LIMIT 1;

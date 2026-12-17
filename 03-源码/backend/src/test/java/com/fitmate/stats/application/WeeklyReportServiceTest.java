@@ -42,8 +42,11 @@ class WeeklyReportServiceTest {
     private FakeQueryRepository queryRepository;
     private WeeklyReportService service;
 
-    /** 固定"今天"为 2026-12-03（周四），本周周一 = 2026-11-30。 */
-    private final LocalDate today = LocalDate.of(2026, 12, 3);
+    /**
+     * 「未来周」必须相对真实今天判断 —— 服务层用的是 LocalDate.now()。
+     * 这里原来写死 2026-12-03，跑到 12 月中旬之后 today+2 周就变成了「本周」，测试会自己过期。
+     */
+    private final LocalDate today = LocalDate.now();
 
     @BeforeEach
     void setUp() {

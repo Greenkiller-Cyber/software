@@ -9,7 +9,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 模板持久化对象，对应 t_template（计划模块只读取已发布模板）。
+ * 模板持久化对象，对应 t_template。
  */
 @Data
 @TableName("t_template")
@@ -21,6 +21,9 @@ public class TemplateDO {
     private Long ownerId;
 
     private String name;
+
+    /** V13 新增：一句话简介，会员选模板时判断"适不适合我" */
+    private String description;
 
     private String goal;
 

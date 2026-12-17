@@ -79,9 +79,13 @@ export interface Exercise {
   muscleGroupLabel: string
   equipment: string
   equipmentLabel: string
+  /** 难度 1–4，1 = 入门 */
+  difficulty: number
   tips: string | null
   /** 示范素材地址（图片/GIF/短视频），可空 —— FR-06 */
   demoUrl: string | null
+  /** 是否启用：管理端据此显示「停用 / 启用」按钮 */
+  enabled: boolean
 }
 
 export type SessionStatus = 'ONGOING' | 'FINISHED'
@@ -162,6 +166,8 @@ export interface PlanVO {
   totalWeeks: number
   currentWeek: number
   days: PlanDayVO[]
+  /** 来源模板名（模板被删或未记录时为空） */
+  templateName: string | null
 }
 
 /** 计划完成度（FR-12 / FR-23）：完成率与时间进度分开给，前端不做"是否落后"的推断 */
@@ -187,12 +193,66 @@ export interface WeekProgress {
   state: 'NOT_STARTED' | 'ONGOING' | 'FINISHED'
 }
 
-/** 模板，与 TemplateVO 对应 */
+/** 模板，与 TemplateVO 对应（会员选模板 / 教练管模板共用） */
 export interface TemplateVO {
   id: number
   name: string
+  /** 一句话简介：适合谁、怎么练。教练建模板时填，会员据此判断 */
+  description: string | null
+  goal: string
+  goalLabel: string
+  daysPerWeek: number
+  ownerId: number
+  /** 教练名字：会员需要知道这套计划是谁出的 */
+  ownerName: string
+  status: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'PUBLISHED' | 'OFFLINE'
+  itemCount: number
+  version: number
+  /** 后端算的"能否提交审核"：DRAFT / REJECTED 为 true */
+  submittable: boolean
+}
+
+/** 模板详情（编辑回填用），与 TemplateDetailVO 对应 */
+export interface TemplateDetailVO {
+  template: TemplateVO
+  items: TemplateItemPayload[]
+}
+
+/** 动作项入参：教练建/改模板时随表单提交 */
+export interface TemplateItemPayload {
+  dayIndex: number
+  orderNo: number
+  exerciseId: number
+  sets: number
+  reps: number
+  restSec: number
+}
+
+/** 新建模板入参 */
+export interface TemplateCreatePayload {
+  name: string
+  description?: string | null
   goal: string
   daysPerWeek: number
+  items: TemplateItemPayload[]
+}
+
+/** 修改模板入参（目标不可改） */
+export interface TemplateUpdatePayload {
+  name: string
+  description?: string | null
+  daysPerWeek: number
+  items: TemplateItemPayload[]
+}
+
+/** 动作库管理入参（新增与修改共用） */
+export interface ExerciseSavePayload {
+  name: string
+  muscleGroup: string
+  equipment: string
+  difficulty: number
+  demoUrl?: string | null
+  tips?: string | null
 }
 
 /** 通知，与 NotificationVO 对应 */

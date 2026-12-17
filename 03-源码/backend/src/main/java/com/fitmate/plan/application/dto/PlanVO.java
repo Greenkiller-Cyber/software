@@ -14,7 +14,9 @@ public record PlanVO(
         LocalDate startDate,
         int totalWeeks,
         int currentWeek,
-        List<DayVO> days
+        List<DayVO> days,
+        /** 来源模板名（模板被删/改名为空）—— 让会员知道自己在练哪套计划 */
+        String templateName
 ) {
 
     /**

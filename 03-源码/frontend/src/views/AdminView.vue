@@ -1,8 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { batchWeeklyReports, decideAudit, fetchAdminOverview, fetchAuditQueue } from '@/api/endpoints'
-import type { AdminOverviewVO, AuditQueueItemVO } from '@/api/types'
+import {
+  batchWeeklyReports,
+  createExercise,
+  decideAudit,
+  disableExercise,
+  enableExercise,
+  fetchAdminOverview,
+  fetchAuditQueue,
+  fetchExercises,
+  updateExercise,
+} from '@/api/endpoints'
+import type { AdminOverviewVO, AuditQueueItemVO, Exercise, ExerciseSavePayload } from '@/api/types'
 
 /**
  * 管理端：待审队列 + 运营看板。
@@ -76,7 +86,137 @@ function fmt(v: string | null): string {
   return v ? v.replace('T', ' ') : '—'
 }
 
-onMounted(load)
+// ---------------- 动作库管理（管理员专属） ----------------
+/**
+ * 动作是全局字典：模板与历史计划都按 exerciseId 引用它。
+ * 所以「删除」实现为停用 —— 停用后不再出现在可选列表，但旧记录还能显示名字。
+ */
+const MUSCLE_OPTIONS = [
+  { value: '', label: '全部肌群' },
+  { value: 'CHEST', label: '胸' },
+  { value: 'BACK', label: '背' },
+  { value: 'LEGS', label: '腿' },
+  { value: 'SHOULDER', label: '肩' },
+  { value: 'ARMS', label: '手臂' },
+  { value: 'CORE', label: '核心' },
+]
+const EQUIPMENT_OPTIONS = [
+  { value: 'BARBELL', label: '杠铃' },
+  { value: 'DUMBBELL', label: '哑铃' },
+  { value: 'MACHINE', label: '器械' },
+  { value: 'BAND', label: '弹力带' },
+  { value: 'BODYWEIGHT', label: '自重' },
+]
+
+const exercises = ref<Exercise[]>([])
+const exLoading = ref(false)
+const exFilter = ref('')
+const exBusyId = ref<number | null>(null)
+const exDialog = ref(false)
+const exSaving = ref(false)
+const exEditingId = ref<number | null>(null)
+const exForm = reactive<ExerciseSavePayload>({
+  name: '',
+  muscleGroup: 'CHEST',
+  equipment: 'BARBELL',
+  difficulty: 2,
+  demoUrl: '',
+  tips: '',
+})
+
+const filteredExercises = computed(() =>
+  exFilter.value ? exercises.value.filter((e) => e.muscleGroup === exFilter.value) : exercises.value,
+)
+const disabledCount = computed(() => exercises.value.filter((e) => !e.enabled).length)
+
+async function loadExercises() {
+  exLoading.value = true
+  try {
+    exercises.value = await fetchExercises({ includeDisabled: true })
+  } finally {
+    exLoading.value = false
+  }
+}
+
+function openCreateExercise() {
+  exEditingId.value = null
+  exForm.name = ''
+  exForm.muscleGroup = 'CHEST'
+  exForm.equipment = 'BARBELL'
+  exForm.difficulty = 2
+  exForm.demoUrl = ''
+  exForm.tips = ''
+  exDialog.value = true
+}
+
+function openEditExercise(row: Exercise) {
+  exEditingId.value = row.id
+  exForm.name = row.name
+  exForm.muscleGroup = row.muscleGroup
+  exForm.equipment = row.equipment
+  exForm.difficulty = row.difficulty
+  exForm.demoUrl = row.demoUrl ?? ''
+  exForm.tips = row.tips ?? ''
+  exDialog.value = true
+}
+
+async function saveExercise() {
+  if (!exForm.name.trim()) {
+    ElMessage.warning('动作名不能为空')
+    return
+  }
+  exSaving.value = true
+  try {
+    const payload: ExerciseSavePayload = {
+      name: exForm.name.trim(),
+      muscleGroup: exForm.muscleGroup,
+      equipment: exForm.equipment,
+      difficulty: Number(exForm.difficulty) || 1,
+      demoUrl: exForm.demoUrl?.trim() || null,
+      tips: exForm.tips?.trim() || null,
+    }
+    if (exEditingId.value) {
+      await updateExercise(exEditingId.value, payload)
+      ElMessage.success('已保存')
+    } else {
+      await createExercise(payload)
+      ElMessage.success('已加入动作库')
+    }
+    exDialog.value = false
+    await loadExercises()
+  } finally {
+    exSaving.value = false
+  }
+}
+
+async function toggleExercise(row: Exercise) {
+  const disabling = row.enabled
+  if (disabling) {
+    await ElMessageBox.confirm(
+      `停用后「${row.name}」不再出现在可选动作里，已有的模板与历史计划仍能正常显示。确定停用？`,
+      '停用动作',
+      { type: 'warning', confirmButtonText: '停用', cancelButtonText: '取消' },
+    )
+  }
+  exBusyId.value = row.id
+  try {
+    if (disabling) {
+      await disableExercise(row.id)
+      ElMessage.success('已停用')
+    } else {
+      await enableExercise(row.id)
+      ElMessage.success('已启用')
+    }
+    await loadExercises()
+  } finally {
+    exBusyId.value = null
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([load(), loadExercises()])
+})
+
 </script>
 
 <template>
@@ -130,7 +270,16 @@ onMounted(load)
           <el-tag v-if="queue.length" type="warning" effect="plain">{{ queue.length }} 条</el-tag>
         </div>
       </template>
-      <el-table v-loading="loading" :data="queue" empty-text="没有待审工单">
+      <el-alert
+        v-if="!queue.length"
+        type="info"
+        :closable="false"
+        show-icon
+        title="当前没有待审工单"
+        description="教练在「我的模板」里点「提交审核」后，工单会出现在这里：通过即上架，驳回要写理由。"
+        class="queue-empty"
+      />
+      <el-table v-if="queue.length" v-loading="loading" :data="queue" empty-text="没有待审工单">
         <el-table-column prop="title" label="对象" min-width="180" />
         <el-table-column prop="subtitle" label="说明" min-width="150" />
         <el-table-column label="版本" width="80">
@@ -146,6 +295,63 @@ onMounted(load)
             </el-button>
             <el-button link type="danger" :loading="busyId === row.taskId" @click="reject(row)">
               驳回
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-card shadow="never" class="block">
+      <template #header>
+        <div class="card-head card-head--between">
+          <div class="card-head">
+            <span>动作库管理</span>
+            <el-tag v-if="disabledCount" type="info" effect="plain">已停用 {{ disabledCount }}</el-tag>
+          </div>
+          <div class="ex-actions">
+            <el-select v-model="exFilter" size="small" style="width: 120px">
+              <el-option v-for="m in MUSCLE_OPTIONS" :key="m.value" :label="m.label" :value="m.value" />
+            </el-select>
+            <el-button size="small" type="primary" @click="openCreateExercise">新增动作</el-button>
+          </div>
+        </div>
+      </template>
+      <p class="muted">
+        动作库是模板的原料：教练排模板时只能从启用中的动作里选。停用而非删除，是为了让历史计划里的动作名还能显示。
+      </p>
+      <el-table v-loading="exLoading" :data="filteredExercises" size="small" max-height="360">
+        <el-table-column prop="name" label="动作" min-width="140" />
+        <el-table-column label="肌群" width="80">
+          <template #default="{ row }">{{ row.muscleGroupLabel }}</template>
+        </el-table-column>
+        <el-table-column label="器械" width="90">
+          <template #default="{ row }">{{ row.equipmentLabel }}</template>
+        </el-table-column>
+        <el-table-column label="难度" width="80">
+          <template #default="{ row }">{{ '★'.repeat(row.difficulty) }}</template>
+        </el-table-column>
+        <el-table-column label="要领" min-width="200">
+          <template #default="{ row }">
+            <span :class="{ muted: !row.tips }">{{ row.tips ?? '未填写' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="80">
+          <template #default="{ row }">
+            <el-tag :type="row.enabled ? 'success' : 'info'" size="small" effect="light">
+              {{ row.enabled ? '启用' : '停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="130" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openEditExercise(row)">编辑</el-button>
+            <el-button
+              link
+              :type="row.enabled ? 'danger' : 'success'"
+              :loading="exBusyId === row.id"
+              @click="toggleExercise(row)"
+            >
+              {{ row.enabled ? '停用' : '启用' }}
             </el-button>
           </template>
         </el-table-column>
@@ -175,6 +381,40 @@ onMounted(load)
         <span v-if="batchResult" class="batch-result">{{ batchResult }}</span>
       </div>
     </el-card>
+
+    <el-dialog v-model="exDialog" :title="exEditingId ? '编辑动作' : '新增动作'" width="520px">
+      <el-form label-width="80px">
+        <el-form-item label="动作名" required>
+          <el-input v-model="exForm.name" maxlength="64" show-word-limit placeholder="例如：杠铃卧推" />
+        </el-form-item>
+        <el-form-item label="主肌群" required>
+          <el-select v-model="exForm.muscleGroup" style="width: 100%">
+            <el-option v-for="m in MUSCLE_OPTIONS.filter((x) => x.value)" :key="m.value"
+                       :label="m.label" :value="m.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="器械" required>
+          <el-select v-model="exForm.equipment" style="width: 100%">
+            <el-option v-for="e in EQUIPMENT_OPTIONS" :key="e.value" :label="e.label" :value="e.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="难度" required>
+          <el-input-number v-model="exForm.difficulty" :min="1" :max="4" />
+          <span class="muted diff-hint">1 = 入门，4 = 高难度</span>
+        </el-form-item>
+        <el-form-item label="动作要领">
+          <el-input v-model="exForm.tips" type="textarea" :rows="2" maxlength="500" show-word-limit
+                    placeholder="一句话说清关键点，例如：肩胛后缩下沉，杠铃落至乳线" />
+        </el-form-item>
+        <el-form-item label="示范链接">
+          <el-input v-model="exForm.demoUrl" maxlength="255" placeholder="图片 / GIF / 视频地址，可留空" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="exDialog = false">取消</el-button>
+        <el-button type="primary" :loading="exSaving" @click="saveExercise">保存</el-button>
+      </template>
+    </el-dialog>
 
     <el-card shadow="never">
       <template #header>看板口径</template>
@@ -249,6 +489,20 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.card-head--between {
+  justify-content: space-between;
+}
+.ex-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.queue-empty {
+  margin-bottom: 8px;
+}
+.diff-hint {
+  margin-left: 10px;
 }
 .block {
   margin-bottom: 16px;

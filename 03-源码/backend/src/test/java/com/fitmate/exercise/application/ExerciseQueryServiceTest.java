@@ -35,9 +35,9 @@ class ExerciseQueryServiceTest {
     @BeforeEach
     void setUp() {
         repository = new FakeExerciseRepository(List.of(
-                new Exercise(1L, "杠铃卧推", MuscleGroup.CHEST, Equipment.BARBELL, 2, null, "肩胛收紧"),
-                new Exercise(2L, "哑铃卧推", MuscleGroup.CHEST, Equipment.DUMBBELL, 1, null, "肘部 45 度"),
-                new Exercise(3L, "引体向上", MuscleGroup.BACK, Equipment.BODYWEIGHT, 3, null, "避免借力")
+                new Exercise(1L, "杠铃卧推", MuscleGroup.CHEST, Equipment.BARBELL, 2, null, "肩胛收紧", true),
+                new Exercise(2L, "哑铃卧推", MuscleGroup.CHEST, Equipment.DUMBBELL, 1, null, "肘部 45 度", true),
+                new Exercise(3L, "引体向上", MuscleGroup.BACK, Equipment.BODYWEIGHT, 3, null, "避免借力", true)
         ));
         service = new ExerciseQueryService(repository);
     }
@@ -104,8 +104,42 @@ class ExerciseQueryServiceTest {
         }
 
         @Override
+        public List<Exercise> findAll(MuscleGroup muscleGroup, Equipment equipment) {
+            return findEnabled(muscleGroup, equipment);
+        }
+
+        @Override
         public Optional<Exercise> findById(Long id) {
             return data.stream().filter(e -> e.id().equals(id)).findFirst();
+        }
+
+        @Override
+        public Optional<Exercise> findByName(String name) {
+            return data.stream().filter(e -> e.name().equals(name)).findFirst();
+        }
+
+        @Override
+        public Exercise create(Exercise exercise) {
+            Exercise saved = new Exercise((long) (data.size() + 1), exercise.name(),
+                    exercise.muscleGroup(), exercise.equipment(), exercise.difficulty(),
+                    exercise.demoUrl(), exercise.tips(), exercise.enabled());
+            data.add(saved);
+            return saved;
+        }
+
+        @Override
+        public void update(Exercise exercise) {
+            data.replaceAll(e -> e.id().equals(exercise.id()) ? exercise : e);
+        }
+
+        @Override
+        public void disable(Long id) {
+            // 本测试只验证查询语义，停用不影响读模型
+        }
+
+        @Override
+        public void enable(Long id) {
+            // 同上
         }
     }
 }

@@ -130,7 +130,7 @@ paths:
       tags: [exercise]
       summary: 动作库（可按肌群 / 器械筛选）
       parameters:
-        - name: muscle
+        - name: muscleGroup
           in: query
           schema:
             type: string
@@ -139,9 +139,39 @@ paths:
           in: query
           schema:
             type: string
-            enum: [BARBELL, DUMBBELL, MACHINE, CABLE, BODYWEIGHT]
+            enum: [BARBELL, DUMBBELL, MACHINE, BAND, BODYWEIGHT]
+        - name: includeDisabled
+          in: query
+          description: 管理端传 true 才能看到已停用的动作（否则停用后无法再点「启用」）
+          schema: {type: boolean, default: false}
       responses:
         '200': {$ref: '#/components/responses/Ok'}
+    post:
+      operationId: createExercise
+      tags: [exercise]
+      summary: 新增动作（管理员）
+      description: |
+        动作库是全局字典：教练排模板、历史计划都按 exerciseId 引用它。
+        同名动作返回 409（数据库有 uk_name 兜底，但让它抛 500 用户分不清原因）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, muscleGroup, equipment, difficulty]
+              properties:
+                name: {type: string, maxLength: 64}
+                muscleGroup: {type: string, enum: [CHEST, BACK, LEGS, SHOULDER, ARMS, CORE]}
+                equipment: {type: string, enum: [BARBELL, DUMBBELL, MACHINE, BAND, BODYWEIGHT]}
+                difficulty: {type: integer, minimum: 1, maximum: 4}
+                demoUrl: {type: string, nullable: true, maxLength: 255}
+                tips: {type: string, nullable: true, maxLength: 500}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
 
   /api/v1/exercises/{id}:
     get:
@@ -156,14 +186,183 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateExercise
+      tags: [exercise]
+      summary: 修改动作（管理员）
+      description: 只改可编辑字段；启用状态走 `/enable` 与删除接口，避免编辑名称时顺手把停用动作又启用了。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, muscleGroup, equipment, difficulty]
+              properties:
+                name: {type: string, maxLength: 64}
+                muscleGroup: {type: string, enum: [CHEST, BACK, LEGS, SHOULDER, ARMS, CORE]}
+                equipment: {type: string, enum: [BARBELL, DUMBBELL, MACHINE, BAND, BODYWEIGHT]}
+                difficulty: {type: integer, minimum: 1, maximum: 4}
+                demoUrl: {type: string, nullable: true}
+                tips: {type: string, nullable: true}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      operationId: disableExercise
+      tags: [exercise]
+      summary: 停用动作（管理员）
+      description: |
+        停用（status=0）而不是物理删除：历史计划与模板仍按 id 引用它，删掉会让旧记录只剩一个数字。
+        停用后不再出现在默认列表里。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/exercises/{id}/enable:
+    post:
+      operationId: enableExercise
+      tags: [exercise]
+      summary: 重新启用动作（管理员）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
 
   /api/v1/templates:
     get:
       operationId: listPublishedTemplates
       tags: [exercise]
       summary: 已发布模板列表（会员生成计划时可选）
+      description: 每项带创建教练名字与一句话简介 —— 会员据此判断"这套适合我吗"。
       responses:
         '200': {$ref: '#/components/responses/Ok'}
+    post:
+      operationId: createTemplate
+      tags: [exercise]
+      summary: 新建模板草稿（教练 / 管理员）
+      description: |
+        新建即 DRAFT；必须带完整动作清单 —— 空模板一旦提交审核，审核员看到的是白纸。
+        训练日不能超过「每周天数」，同一训练日内顺序不能重复，动作必须存在且启用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, goal, daysPerWeek, items]
+              properties:
+                name: {type: string, maxLength: 64}
+                description: {type: string, nullable: true, maxLength: 255}
+                goal: {type: string, enum: [HYPERTROPHY, FAT_LOSS, TONE, STRENGTH]}
+                daysPerWeek: {type: integer, minimum: 1, maximum: 7}
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [dayIndex, orderNo, exerciseId, sets, reps, restSec]
+                    properties:
+                      dayIndex: {type: integer, minimum: 1, maximum: 7}
+                      orderNo: {type: integer, minimum: 1, maximum: 20}
+                      exerciseId: {type: integer, format: int64}
+                      sets: {type: integer, minimum: 1, maximum: 20}
+                      reps: {type: integer, minimum: 1, maximum: 200}
+                      restSec: {type: integer, minimum: 0, maximum: 600}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/templates/owned:
+    get:
+      operationId: listOwnedTemplates
+      tags: [exercise]
+      summary: 我创建的模板（含草稿 / 待审 / 已上架 / 被驳回）
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/templates/{templateId}:
+    get:
+      operationId: getTemplateDetail
+      tags: [exercise]
+      summary: 模板详情（含动作清单，编辑前回填）
+      description: |
+        已上架的对所有登录用户可见（会员要看动作清单）；
+        草稿 / 待审 / 被驳回的只有创建者与管理员可见。
+      parameters:
+        - name: templateId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateTemplate
+      tags: [exercise]
+      summary: 修改自己的草稿模板（教练 / 管理员）
+      description: |
+        只有 DRAFT / REJECTED 能改：已提交审核的改了，审核员看的是旧版本；
+        已上架的改了，会员正在练的计划与列表对不上。目标（goal）不可改。
+      parameters:
+        - name: templateId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, daysPerWeek, items]
+              properties:
+                name: {type: string, maxLength: 64}
+                description: {type: string, nullable: true, maxLength: 255}
+                daysPerWeek: {type: integer, minimum: 1, maximum: 7}
+                items: {type: array, items: {type: object}}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      operationId: deleteTemplate
+      tags: [exercise]
+      summary: 删除自己的草稿模板（教练 / 管理员）
+      description: 逻辑删除；已上架的模板必须先下架，避免正在用的人突然找不到。
+      parameters:
+        - name: templateId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200': {$ref: '#/components/responses/Ok'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
 
   /api/v1/templates/{id}/offline:
     post:
@@ -218,9 +417,17 @@ paths:
       tags: [plan]
       summary: 生成 4 周训练计划
       description: |
-        按会员档案里的目标与可用器械选择分化骨架，从动作库取候选，落库时把结构写入 `snapshot_json`；
-        此后模板改版或下架都不影响这份计划。**接口不收请求体** —— 目标、每周天数、器械条件都来自档案，
-        避免同一份计划被两处参数覆盖。已有 ACTIVE 计划时返回 409；档案缺目标/器械时返回 400。
+        会员显式选择模板（`templateId`）是主路径：不同模板的动作、组次、每周频率完全不同，
+        "系统按目标随便挑一套"正是个性化缺失的根源。传了 `templateId` 就必须是已上架模板（否则 409）。
+        不传时按档案目标自动匹配，仅用于兼容旧客户端与脚本。
+        落库时把结构写入 `snapshot_json`，此后模板改版或下架都不影响这份计划。
+        已有 ACTIVE 计划时返回 409；档案缺目标/器械时返回 400。
+      parameters:
+        - name: templateId
+          in: query
+          required: false
+          description: 会员选中的模板；必须处于 PUBLISHED 状态
+          schema: {type: integer, format: int64}
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '400': {$ref: '#/components/responses/BadRequest'}

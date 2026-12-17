@@ -13,6 +13,10 @@ import com.fitmate.exercise.domain.ExerciseRepository;
 import com.fitmate.exercise.domain.MuscleGroup;
 import com.fitmate.plan.application.dto.PlanProgressVO;
 import com.fitmate.plan.application.dto.PlanVO;
+import com.fitmate.plan.application.dto.TemplateVO;
+import com.fitmate.plan.controller.dto.TemplateCreateRequest;
+import com.fitmate.plan.controller.dto.TemplateItemRequest;
+import com.fitmate.plan.controller.dto.TemplateUpdateRequest;
 import com.fitmate.plan.domain.Plan;
 import com.fitmate.plan.domain.PlanDay;
 import com.fitmate.plan.domain.PlanDayStatus;
@@ -61,20 +65,21 @@ class PlanServiceTest {
         exerciseRepository = new FakeExerciseRepository();
         MemberProfileQueryService profileQueryService = new MemberProfileQueryService(profileRepository);
         service = new PlanService(planRepository, templateRepository, profileQueryService,
-                new ExerciseQueryService(exerciseRepository), new ObjectMapper());
+                new ExerciseQueryService(exerciseRepository), new ObjectMapper(),
+                userId -> "教练" + userId);
     }
 
     @Test
     @DisplayName("生成计划：4 周 × 每周 3 练 = 12 个训练日，且动作来自模板快照")
     void generateBuildsFourWeeks() {
-        templateRepository.template = Optional.of(new Template(1L, "增肌 · 上下肢分化", TrainingGoal.HYPERTROPHY, 3));
+        templateRepository.template = Optional.of(new Template(1L, 10L, "增肌 · 上下肢分化", "四天上下肢分化", TrainingGoal.HYPERTROPHY, 3, "PUBLISHED", 1));
         templateRepository.items = List.of(
                 new TemplateItem(1, 1, 1L, "杠铃卧推", 4, 8, 120),
                 new TemplateItem(1, 2, 7L, "哑铃肩推", 3, 10, 90),
                 new TemplateItem(2, 1, 5L, "深蹲", 4, 6, 180),
                 new TemplateItem(3, 1, 4L, "杠铃划船", 4, 8, 120));
 
-        PlanVO plan = service.generate(1L);
+        PlanVO plan = service.generate(1L, null);
 
         assertNotNull(plan.id());
         assertEquals("ACTIVE", plan.status());
@@ -95,7 +100,7 @@ class PlanServiceTest {
     void generateRejectsExistingActivePlan() {
         planRepository.active = Optional.of(samplePlan(5L, PlanStatus.ACTIVE));
 
-        BizException ex = assertThrows(BizException.class, () -> service.generate(1L));
+        BizException ex = assertThrows(BizException.class, () -> service.generate(1L, null));
 
         assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
         assertTrue(ex.getMessage().contains("#5"), "提示里带上已有计划的 ID，便于用户定位");
@@ -106,10 +111,10 @@ class PlanServiceTest {
     void generateFallsBackToAnyTemplate() {
         profileRepository.goal = "STRENGTH";
         templateRepository.template = Optional.empty();
-        templateRepository.published = List.of(new Template(9L, "减脂 · 全身循环", TrainingGoal.FAT_LOSS, 4));
+        templateRepository.published = List.of(new Template(9L, 11L, "减脂 · 全身循环", "高组次循环", TrainingGoal.FAT_LOSS, 4, "PUBLISHED", 1));
         templateRepository.items = List.of(new TemplateItem(1, 1, 5L, "深蹲", 3, 15, 45));
 
-        PlanVO plan = service.generate(1L);
+        PlanVO plan = service.generate(1L, null);
 
         assertEquals(4, plan.days().size(), "每周 4 练 × 4 周");
         assertEquals(9L, planRepository.created.sourceTemplateId());
@@ -121,7 +126,7 @@ class PlanServiceTest {
         templateRepository.template = Optional.empty();
         templateRepository.published = List.of();
 
-        BizException ex = assertThrows(BizException.class, () -> service.generate(1L));
+        BizException ex = assertThrows(BizException.class, () -> service.generate(1L, null));
 
         assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
         assertTrue(ex.getMessage().contains("模板"));
@@ -130,10 +135,10 @@ class PlanServiceTest {
     @Test
     @DisplayName("模板没有动作项：409，避免生成一堆空训练日")
     void generateThrowsWhenTemplateHasNoItems() {
-        templateRepository.template = Optional.of(new Template(1L, "空模板", TrainingGoal.HYPERTROPHY, 3));
+        templateRepository.template = Optional.of(new Template(1L, 10L, "空模板", null, TrainingGoal.HYPERTROPHY, 3, "PUBLISHED", 1));
         templateRepository.items = List.of();
 
-        BizException ex = assertThrows(BizException.class, () -> service.generate(1L));
+        BizException ex = assertThrows(BizException.class, () -> service.generate(1L, null));
 
         assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
     }
@@ -311,6 +316,86 @@ class PlanServiceTest {
 
     // ---------------------------------------------------------------- 假对象
 
+    @Test
+    @DisplayName("选了模板就用模板：档案是增肌，选减脂模板也按减脂生成")
+    void generateUsesChosenTemplate() {
+        templateRepository.published = List.of(
+                new Template(1L, 10L, "增肌·上下肢分化", null,
+                        TrainingGoal.HYPERTROPHY, 4, "PUBLISHED", 1),
+                new Template(9L, 11L, "减脂·HIIT 循环", "高组次短休息",
+                        TrainingGoal.FAT_LOSS, 4, "PUBLISHED", 1));
+        templateRepository.all = new ArrayList<>(templateRepository.published);
+        templateRepository.items = List.of(
+                new TemplateItem(1, 1, 5L, "深蹲", 4, 15, 45),
+                new TemplateItem(2, 1, 1L, "杠铃卧推", 4, 15, 45),
+                new TemplateItem(3, 1, 4L, "杠铃划船", 4, 15, 45),
+                new TemplateItem(4, 1, 11L, "平板支撑", 3, 60, 30));
+
+        PlanVO plan = service.generate(1L, 9L);
+
+        assertEquals(9L, planRepository.created.sourceTemplateId(), "取的是会员点的那套");
+        assertEquals("FAT_LOSS", plan.goal(), "计划目标跟着模板走，而不是档案目标");
+        assertEquals(16, plan.days().size(), "每周 4 练 × 4 周");
+    }
+
+    @Test
+    @DisplayName("选了未上架模板：409，避免练到一半模板被改")
+    void generateRejectsUnpublishedTemplate() {
+        templateRepository.all = new ArrayList<>(List.of(
+                new Template(30L, 10L, "草稿模板", null, TrainingGoal.STRENGTH, 3, "DRAFT", 1)));
+        templateRepository.items = List.of(new TemplateItem(1, 1, 5L, "深蹲", 3, 5, 180));
+
+        BizException ex = assertThrows(BizException.class, () -> service.generate(1L, 30L));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("教练新建模板：落到 DRAFT，动作项整体写入")
+    void createTemplateSavesDraftWithItems() {
+        exerciseRepository.put(1L, "杠铃卧推", MuscleGroup.CHEST);
+
+        TemplateVO vo = service.createTemplate(10L, new TemplateCreateRequest(
+                "我的增肌模板", "适合新手", "HYPERTROPHY", 3,
+                List.of(new TemplateItemRequest(1, 1, 1L, 4, 8, 120))));
+
+        assertEquals("DRAFT", vo.status(), "新建只能是草稿，上架要走审核");
+        assertEquals("教练10", vo.ownerName(), "列表要显示创建者名字");
+        assertEquals(1, vo.itemCount());
+        assertEquals(1, templateRepository.items.size(), "动作项被整体写入");
+    }
+
+    @Test
+    @DisplayName("已上架不能改（409）、别人的不能改（403）")
+    void updateTemplateChecksStatusAndOwnership() {
+        TemplateUpdateRequest req = new TemplateUpdateRequest("新名字", null, 3,
+                List.of(new TemplateItemRequest(1, 1, 1L, 3, 10, 90)));
+
+        templateRepository.all = new ArrayList<>(List.of(
+                new Template(1L, 10L, "已上架", null, TrainingGoal.HYPERTROPHY, 3, "PUBLISHED", 1)));
+        BizException published = assertThrows(BizException.class,
+                () -> service.updateTemplate(10L, 1L, req));
+        assertEquals(ErrorCode.CONFLICT, published.getErrorCode());
+
+        templateRepository.all = new ArrayList<>(List.of(
+                new Template(2L, 11L, "别人的草稿", null, TrainingGoal.HYPERTROPHY, 3, "DRAFT", 1)));
+        BizException foreign = assertThrows(BizException.class,
+                () -> service.updateTemplate(10L, 2L, req));
+        assertEquals(ErrorCode.FORBIDDEN, foreign.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("训练日超过每周天数：参数错误，而不是生成时少一天")
+    void createTemplateRejectsDayIndexBeyondDaysPerWeek() {
+        exerciseRepository.put(1L, "杠铃卧推", MuscleGroup.CHEST);
+
+        BizException ex = assertThrows(BizException.class, () -> service.createTemplate(10L,
+                new TemplateCreateRequest("模板", null, "HYPERTROPHY", 3,
+                        List.of(new TemplateItemRequest(4, 1, 1L, 3, 10, 90)))));
+
+        assertEquals(ErrorCode.PARAM_INVALID, ex.getErrorCode());
+    }
+
     private static Plan samplePlan(Long id, PlanStatus status) {
         return new Plan(id, 1L, 1L, TrainingGoal.HYPERTROPHY, LocalDate.now(), 4, 1, status,
                 "{\"days\":[]}");
@@ -378,6 +463,9 @@ class PlanServiceTest {
         Optional<Template> template = Optional.empty();
         List<Template> published = new ArrayList<>();
         List<TemplateItem> items = new ArrayList<>();
+        List<Template> all = new ArrayList<>();
+        Template created;
+        Long deletedId;
 
         @Override
         public Optional<Template> findPublishedByGoal(TrainingGoal goal) {
@@ -393,13 +481,54 @@ class PlanServiceTest {
         public List<TemplateItem> findItems(Long templateId) {
             return items;
         }
+
+        @Override
+        public Optional<Template> findById(Long templateId) {
+            return all.stream().filter(t -> templateId.equals(t.id())).findFirst()
+                    .or(() -> published.stream().filter(t -> templateId.equals(t.id())).findFirst())
+                    .or(() -> template.filter(t -> templateId.equals(t.id())));
+        }
+
+        @Override
+        public List<Template> listByOwner(Long ownerId) {
+            List<Template> result = new ArrayList<>(all.stream()
+                    .filter(t -> ownerId.equals(t.ownerId())).toList());
+            if (result.isEmpty()) {
+                result.addAll(published.stream().filter(t -> ownerId.equals(t.ownerId())).toList());
+            }
+            return result;
+        }
+
+        @Override
+        public Template create(Template t) {
+            Template saved = new Template(100L, t.ownerId(), t.name(), t.description(),
+                    t.goal(), t.daysPerWeek(), t.status(), 1);
+            created = saved;
+            all.add(saved);
+            return saved;
+        }
+
+        @Override
+        public void updateMeta(Long templateId, String name, String description, int daysPerWeek) {
+            // 测试只关心动作项是否被整体替换，元信息不落库
+        }
+
+        @Override
+        public void replaceItems(Long templateId, List<TemplateItem> newItems) {
+            items = new ArrayList<>(newItems);
+        }
+
+        @Override
+        public void softDelete(Long templateId) {
+            deletedId = templateId;
+        }
     }
 
     private static class FakeExerciseRepository implements ExerciseRepository {
         private final Map<Long, Exercise> byId = new HashMap<>();
 
         void put(Long id, String name, MuscleGroup group) {
-            byId.put(id, new Exercise(id, name, group, Equipment.BARBELL, 2, null, null));
+            byId.put(id, new Exercise(id, name, group, Equipment.BARBELL, 2, null, null, true));
         }
 
         @Override
@@ -408,8 +537,43 @@ class PlanServiceTest {
         }
 
         @Override
+        public List<Exercise> findAll(MuscleGroup muscleGroup, Equipment equipment) {
+            return new ArrayList<>(byId.values());
+        }
+
+        @Override
         public Optional<Exercise> findById(Long id) {
             return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public Optional<Exercise> findByName(String name) {
+            return byId.values().stream().filter(e -> e.name().equals(name)).findFirst();
+        }
+
+        @Override
+        public Exercise create(Exercise exercise) {
+            Long id = (long) (byId.size() + 1);
+            Exercise saved = new Exercise(id, exercise.name(), exercise.muscleGroup(),
+                    exercise.equipment(), exercise.difficulty(), exercise.demoUrl(), exercise.tips(),
+                    exercise.enabled());
+            byId.put(id, saved);
+            return saved;
+        }
+
+        @Override
+        public void update(Exercise exercise) {
+            byId.put(exercise.id(), exercise);
+        }
+
+        @Override
+        public void disable(Long id) {
+            byId.remove(id);
+        }
+
+        @Override
+        public void enable(Long id) {
+            // 假仓储不维护启用状态
         }
     }
 

@@ -8,15 +8,17 @@
 但"注解写错、拦截器漏配、JSON 序列化不对、数据库约束对不上"只有打真接口才会暴露 ——
 这一类问题在 JUnit 里全是绿的，在上线时全是红的。
 
-覆盖 12 条主流程（对应说明书 §7.9 的验证表）：
+覆盖 17 条主流程（对应说明书 §7.9 的验证表）：
 
-  1. 健康检查            7. 周报生成
-  2. 三角色登录          8. 站内信
-  3. 动作库读取          9. 教练授权 + 学员汇总（C1）
-  4. 计划与完成度       10. 教练点评（FR-19）
-  5. 开练 → 记组 → 结束 11. 带训/答疑申请四态流转（FR-20）
-  6. 容量与肌群平衡     12. 管理员总览与审核队列
-                        13. 周报批量生成（管理员手动触发）
+  1. 健康检查            10. 教练点评（FR-19）
+  2. 三角色登录          11. 带训/答疑申请四态流转（FR-20）
+  3. 动作库读取          12. 管理员总览与审核队列
+  4. 计划与完成度        13. 周报批量生成（管理员手动触发）
+  5. 开练 → 记组 → 结束  14. 会员选模板生成计划（个性化）
+  6. 训练笔记 1:1        15. 教练建 / 改 / 删模板
+  7. 容量与肌群平衡      16. 管理员动作库增删改
+  8. 周报生成            17. 越权拦截（会员不能动动作库 / 模板）
+  9. 站内信
 
 断言口径：只看"业务语义是否成立"（状态码 + 关键字段），不比对具体数值 ——
 数值跟着演示数据变，写死会让这份脚本三天后就没人敢跑。
@@ -82,9 +84,9 @@ def main():
          "app=" + str(body["data"].get("app", "?")))
 
     # 2. 三角色登录
-    member = login("13800000001")
-    coach = login("13800000002")
-    admin = login("13800000003")
+    member = login("13800000101")   # 王明宇（增肌）
+    coach = login("13800000201")    # 张俊杰（力量举专项）
+    admin = login("13800000301")    # 管理员
     step("三角色登录", all([member, coach, admin]), "MEMBER / COACH / ADMIN")
 
     # 3. 动作库
@@ -93,11 +95,31 @@ def main():
     step("动作库读取", status == 200 and len(exercises) >= 12,
          "%d 个动作，含肌群字段=%s" % (len(exercises), "muscleGroup" in (exercises[0] if exercises else {})))
 
-    # 4. 计划与完成度
-    status, body = call("GET", "/api/v1/plans/current", member)
-    has_plan = status == 200 and body.get("data")
+    # 4. 会员选模板生成计划（个性化：不同模板产出不同目标与动作）
+    #    先清场：上一轮若留下 ACTIVE 计划，这里会 409（脚本要能重复跑）
+    s_cur, cur = call("GET", "/api/v1/plans/current", member)
+    if s_cur == 200 and cur.get("data", {}).get("id"):
+        call("POST", "/api/v1/plans/%s/abandon" % cur["data"]["id"], member)
+
+    s_tpls, tpls = call("GET", "/api/v1/templates", member)
+    templates = tpls.get("data") or []
+    chosen = (next((x for x in templates if x.get("goal") == "FAT_LOSS"), None)
+              or (templates[0] if templates else None))
+    plan_ok = False
+    plan = {}
+    detail = "模板数=%d" % len(templates)
+    if chosen:
+        s_gen, generated = call("POST", "/api/v1/plans?templateId=%s" % chosen["id"], member)
+        plan = generated.get("data") or {}
+        plan_ok = (s_gen == 200 and plan.get("goal") == chosen["goal"]
+                   and plan.get("templateName") == chosen["name"])
+        detail = "选《%s》→ 目标 %s / %s 个训练日" % (
+            chosen["name"], plan.get("goal"), len(plan.get("days") or []))
+    step("会员选模板生成计划", plan_ok, detail)
+
+    # 4b. 计划完成度（依赖上面这份计划）
     status2, prog = call("GET", "/api/v1/plans/current/progress", member)
-    step("计划与完成度", has_plan and status2 == 200,
+    step("计划与完成度", status2 == 200 and prog.get("data", {}).get("totalWeeks") == 4,
          "weeks=%s" % (prog.get("data", {}).get("totalWeeks") if status2 == 200 else "-"))
 
     # 5. 开练 → 记组 → 结束
@@ -182,7 +204,7 @@ def main():
 
     # 11. 带训/答疑申请四态流转（FR-20）
     s, created = call("POST", "/api/v1/coach/requests", member, {
-        "coachId": 2, "type": "QA", "title": "冒烟脚本：申请流转",
+        "coachId": 10, "type": "QA", "title": "冒烟脚本：申请流转",
         "content": "这条由 scripts/smoke-test.py 创建，会被走完接单与完成。",
     })
     rid = created.get("data", {}).get("id")
@@ -217,6 +239,77 @@ def main():
          s == 200 and body.get("count", -1) >= 0 and s_forbidden == 403 and s_bad == 400,
          "weekStart=%s 生成 %s 份；会员调用 %s；非法日期 %s"
          % (body.get("weekStart"), body.get("count"), s_forbidden, s_bad))
+
+    # 15. 教练建 / 改 / 删模板（教练端从"只能看"变成"能维护"）
+    s_owned, owned = call("GET", "/api/v1/templates/owned", coach)
+    s_new, created_tpl = call("POST", "/api/v1/templates", coach, {
+        "name": "冒烟脚本·临时模板", "description": "由 smoke-test.py 创建，跑完即删",
+        "goal": "HYPERTROPHY", "daysPerWeek": 2,
+        "items": [
+            {"dayIndex": 1, "orderNo": 1, "exerciseId": exercises[0]["id"], "sets": 3, "reps": 10, "restSec": 90},
+            {"dayIndex": 2, "orderNo": 1, "exerciseId": exercises[-1]["id"], "sets": 3, "reps": 12, "restSec": 60},
+        ],
+    })
+    new_id = created_tpl.get("data", {}).get("id")
+    ok_create_tpl = s_new == 200 and created_tpl.get("data", {}).get("status") == "DRAFT"
+    s_upd, updated_tpl = call("PUT", "/api/v1/templates/%s" % new_id, coach, {
+        "name": "冒烟脚本·临时模板（已改）", "description": "改过一次",
+        "daysPerWeek": 2,
+        "items": [
+            {"dayIndex": 1, "orderNo": 1, "exerciseId": exercises[0]["id"], "sets": 4, "reps": 8, "restSec": 120},
+            {"dayIndex": 2, "orderNo": 1, "exerciseId": exercises[-1]["id"], "sets": 3, "reps": 12, "restSec": 60},
+        ],
+    })
+    s_del, _ = call("DELETE", "/api/v1/templates/%s" % new_id, coach)
+    step("教练建改删模板",
+         s_owned == 200 and ok_create_tpl and s_upd == 200 and s_del == 200
+         and updated_tpl.get("data", {}).get("itemCount") == 2,
+         "草稿 #%s：新建→改→删；我的模板 %d 个" % (new_id, len(owned.get("data") or [])))
+
+    # 16. 管理员动作库增删改（动作库从"写死 12 条"变成可维护）
+    #     脚本要能重复跑：先按名字找回上一轮建的那条，找不到才新建
+    SMOKE_EX = "冒烟脚本·临时动作"
+    s_ex_list0, ex_list0 = call("GET", "/api/v1/exercises?includeDisabled=true", admin)
+    existing = next((e for e in (ex_list0.get("data") or []) if e.get("name") == SMOKE_EX
+                     or e.get("name") == SMOKE_EX + "（已改）"), None)
+    if existing:
+        ex_id, s_ex_new = existing["id"], 200
+        call("POST", "/api/v1/exercises/%s/enable" % ex_id, admin)
+    else:
+        s_ex_new, ex_created = call("POST", "/api/v1/exercises", admin, {
+            "name": SMOKE_EX, "muscleGroup": "CORE", "equipment": "BODYWEIGHT",
+            "difficulty": 2, "tips": "跑完脚本会被停用",
+        })
+        ex_id = ex_created.get("data", {}).get("id")
+
+    s_ex_upd, _ = call("PUT", "/api/v1/exercises/%s" % ex_id, admin, {
+        "name": SMOKE_EX + "（已改）", "muscleGroup": "CORE", "equipment": "BODYWEIGHT",
+        "difficulty": 3, "tips": "改过一次",
+    })
+    s_ex_del, _ = call("DELETE", "/api/v1/exercises/%s" % ex_id, admin)
+    s_ex_list, ex_list = call("GET", "/api/v1/exercises?includeDisabled=true", admin)
+    rows = [e for e in (ex_list.get("data") or []) if e.get("id") == ex_id]
+    s_ex_on, _ = call("POST", "/api/v1/exercises/%s/enable" % ex_id, admin)
+    ok_ex = (s_ex_new == 200 and s_ex_upd == 200 and s_ex_del == 200
+             and len(rows) == 1 and rows[0].get("enabled") is False and s_ex_on == 200)
+    step("管理员维护动作库", ok_ex,
+         "动作 #%s：建/改 → 停用（列表可见停用态）→ 启用" % ex_id)
+
+    # 17. 越权拦截：会员不能改动作库 / 模板
+    s_deny_ex, _ = call("POST", "/api/v1/exercises", member, {
+        "name": "会员不该建的动作", "muscleGroup": "CORE", "equipment": "BODYWEIGHT", "difficulty": 1,
+    })
+    s_deny_tpl, _ = call("POST", "/api/v1/templates", member, {
+        "name": "会员不该建的模板", "goal": "TONE", "daysPerWeek": 1,
+        "items": [{"dayIndex": 1, "orderNo": 1, "exerciseId": exercises[0]["id"],
+                   "sets": 3, "reps": 10, "restSec": 60}],
+    })
+    step("越权拦截", s_deny_ex == 403 and s_deny_tpl == 403,
+         "会员建动作 %s / 建模板 %s（期望 403）" % (s_deny_ex, s_deny_tpl))
+
+    # 收尾：放弃本轮生成的计划，保证脚本可以反复跑
+    if plan.get("id"):
+        call("POST", "/api/v1/plans/%s/abandon" % plan["id"], member)
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

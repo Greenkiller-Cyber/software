@@ -45,7 +45,7 @@
 │   └── src/components/            # ECharts 封装
 ├── deploy/                        # 云服务器部署：nginx.conf、systemd 单元、deploy.sh、push.ps1、env.example
 ├── build-release.ps1              # 一条命令打发布包（jar + dist + db + deploy）
-├── scripts/smoke-test.py          # 端到端冒烟：真打 HTTP 跑 14 条主流程
+├── scripts/smoke-test.py          # 端到端冒烟：真打 HTTP 跑 18 条主流程
 ├── docs/api/openapi.yaml          # 接口契约
 └── docker-compose.yml             # 可选：本地起 MySQL（Redis/MQ 段为模板，本期未启用）
 ```
@@ -122,14 +122,14 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 
 ### 3 验证
 
-**先跑一遍冒烟，再看下表**（一条命令走完 14 条主流程，30 秒内出结论）：
+**先跑一遍冒烟，再看下表**（一条命令走完 18 条主流程，30 秒内出结论）：
 
 ```bash
 python scripts/smoke-test.py                       # 默认 http://127.0.0.1:9080
 python scripts/smoke-test.py --base http://主机:9080
 ```
 
-输出每行 `[PASS]` / `[FAIL]` 加关键字段值，末行汇总 `14/14 通过`。
+输出每行 `[PASS]` / `[FAIL]` 加关键字段值，末行汇总 `18/18 通过`。
 它比单元测试多覆盖一层：**注解、拦截器、JSON 序列化、数据库约束** ——
 这些在 JUnit 里全是绿的，只有打真接口才会暴露（例如漏了 `@RequestParam`、
 或者 DTO 字段名与前端对不上）。
@@ -187,7 +187,7 @@ python scripts/smoke-test.py --base http://主机:9080
 > # 1) 登录取令牌（jq 可用时）
 > TOKEN=$(curl -s -X POST localhost:9080/api/v1/auth/login \
 >   -H "Content-Type: application/json" \
->   -d '{"phone":"13800000001","password":"fitmate123"}' | jq -r .data.token)
+>   -d '{"phone":"13800000101","password":"fitmate123"}' | jq -r .data.token)
 >
 > # 2) 带令牌调用
 > curl -X POST localhost:9080/api/v1/sessions -H "Authorization: Bearer $TOKEN"
@@ -204,7 +204,7 @@ python scripts/smoke-test.py --base http://主机:9080
 |------|------|------|
 | 工程可编译 | ✅ | `mvn package` 成功，产出 30MB 可执行 jar |
 | 应用可启动 | ✅ | 连库启动 4.1s，健康检查返回 UP |
-| 单元测试 | ✅ | **184 个用例 / 23 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 80.8%（application + domain） |
+| 单元测试 | ✅ | **189 个用例 / 23 个测试类**通过（`mvn test`）；JaCoCo 行覆盖 80.8%（application + domain） |
 | 建表脚本 | ✅ | `V1__init.sql`（19 张）+ 增量 `V8/V10/V11` 在 MySQL 8.0.45 上建成 **22 张表**（含生成列索引） |
 | 种子数据 | ✅ | `V2__seed.sql`：3 个角色账号 + 12 个动作 + 1 条授权，可重复执行 |
 | 动作库接口 | ✅ | 返回 12 条，含肌群/器械中文标签 |
@@ -328,11 +328,23 @@ python scripts/smoke-test.py --base http://主机:9080
 
 ### 6 测试账号（`V2__seed.sql` 提供，密码统一 `fitmate123`）
 
-| 角色 | ID | 手机号 | 密码 | 说明 |
+五个会员体型、目标、训练年限都不同，教练也各有专项 —— 演示时切账号能看到完全不同的数据，
+不是同一套数据换个名字。
+
+| 角色 | ID | 手机号 | 姓名 | 说明 |
 |------|----|--------|------|------|
-| 会员 | 1 | 13800000001 | fitmate123 | 张伟，目标增肌，已授权教练 2 看明细 |
-| 教练 | 2 | 13800000002 | fitmate123 | 李强，资质已通过（ACTIVE） |
-| 管理员 | 3 | 13800000003 | fitmate123 | 审核与运营 |
+| 会员 | 1 | 13800000101 | 王明宇 | 178/76.5，增肌，练 1.5 年，已授权张俊杰（明细） |
+| 会员 | 2 | 13800000102 | 张林川 | 172/85，减脂，刚起步 0.5 年，授权刘亮（概要） |
+| 会员 | 3 | 13800000103 | 郭宇航 | 183/70，增肌，练 3 年，授权张俊杰（明细） |
+| 会员 | 4 | 13800000104 | 沈杰 | 165/58，塑形，练 1 年，授权刘亮（明细） |
+| 会员 | 5 | 13800000105 | 路一家 | 176/73，力量，练 2 年，授权王晋杰（明细） |
+| 教练 | 10 | 13800000201 | 张俊杰 | NSCA-CPT，6 年，力量举专项；模板「增肌·五分化」「增肌·上下肢分化」 |
+| 教练 | 11 | 13800000202 | 刘亮 | ACE-CPT，4 年，减脂塑形；模板「减脂·HIIT 循环」「减脂·空腹有氧」 |
+| 教练 | 12 | 13800000203 | 王晋杰 | NASM-CES，3 年，体能康复；模板「塑形·全身循环」「新手入门·全身 2 练」 |
+| 管理员 | 20 | 13800000301 | 管理员 | 审核模板/资质、维护动作库、看聚合看板（看不到会员训练明细） |
+
+> 密码统一 `fitmate123`。教练 10 名下还有一个 DRAFT 模板（力量举·Peaking 周期）、教练 11 名下有一个
+> DRAFT（减脂 · 两周适应），用来演示「提交审核 → 管理员通过/驳回」整条链路。
 
 > 已实现 `POST /api/v1/auth/login` 与 JWT（HS256，2 小时有效，见 ADR-005）。
 > 令牌只含 `userId` 与 `role`，不含手机号等个人信息；越权判定仍在各模块 application 层。
@@ -343,17 +355,17 @@ python scripts/smoke-test.py --base http://主机:9080
 
 | 路由 | 页面 | 内容 |
 |------|------|------|
-| `/login` | 登录 | 手机号 + 密码，登录后跳回原页面；页面底部列出演示账号 |
+| `/login` | 登录 | 手机号 + 密码，登录后跳回原页面（不在页面上暴露演示账号） |
 | `/dashboard` | 训练概览 | 4 个指标卡（总容量/总组数/训练天数/日均）+ ECharts 柱线组合图，可切 7/14/30 天 |
 | `/checkin` | 今日打卡 | 开始会话 → 选动作 → 填重量/次数/RPE → 记录（每层显示本场累计）→ 结束会话 |
 | `/exercises` | 动作库 | 按肌群、器械筛选，含难度与动作要领 |
-| `/plan` | 训练计划 | 周切换查看 4 周训练日与动作项；未生成时展示「生成计划」与可用模板；可放弃重来 |
+| `/plan` | 训练计划 | **先选模板再生成**（可按目标筛选、看教练与动作数），生成后按周切换查看 4 周训练日与动作项；可放弃重来 |
 | `/coach` | 我的学员（教练） | 授权学员列表（范围/到期/近 7 天容量）+ 抽屉看摘要；SUMMARY 授权下只给合计 |
 | `/notifications` | 消息中心 | 未读优先列表、未读红点、单条/全部已读、只看未读筛选 |
 | `/weekly` | 训练周报（会员） | 可选周次（默认上周）；容量/天数/完成率/最佳训练日四卡 + 肌群分布条 + 规则生成的建议；本周标注"还会变" |
 | `/my-coaches` | 我的教练（会员） | 授权列表（含已收回/已过期）+ 授权表单（选教练/范围/有效期）+ 收回确认 |
-| `/templates` | 我的模板（教练/管理员） | 模板状态机一览；`submittable` 由后端给，为真才出现「提交审核」 |
-| `/admin` | 管理后台（管理员） | 6 个聚合指标 + 待审队列（通过/驳回，驳回强制填理由） |
+| `/templates` | 我的模板（教练/管理员） | **新建/编辑模板**（按训练日排动作、组次、休息）、提交审核、下架、删除；`submittable` 由后端给，为真才出现「提交审核」 |
+| `/admin` | 管理后台（管理员） | 6 个聚合指标 + 待审队列（通过/驳回，驳回强制填理由）+ **动作库管理**（增删改、停用/启用）+ 周报批量重放 |
 
 ### 实现要点
 
@@ -491,8 +503,8 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -SkipTests
 - [ ] 无明文密钥（`.env` 已在 `.gitignore`）
 - [ ] 依赖可一键起（本机 MySQL 服务；`docker-compose.yml` 仅作可选方案，未作为主路径验证）
 - [ ] README 步骤实测可用
-- [ ] 单测可一键运行且 ≥10 个用例（当前 **184 个 / 23 个测试类** ✅）
-- [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **14/14**（服务需已启动）
+- [ ] 单测可一键运行且 ≥10 个用例（当前 **189 个 / 23 个测试类** ✅）
+- [ ] 端到端冒烟通过：`python scripts/smoke-test.py` → **18/18**（服务需已启动）
 - [ ] 表结构与文档一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-ddl-doc-sync.py backend/src/main/resources/db ../01-架构设计文档/架构设计说明书.md` → `[OK]`
 - [ ] 接口契约一致：`python ../02-开发Skill/arch-doc-sync/scripts/check-api-contract.py backend/src/main/java/com/fitmate docs/api/openapi.yaml` → `[OK]`（49 = 49）
 - [ ] 前端调用都能命中后端路由：`python ../02-开发Skill/arch-doc-sync/scripts/check-frontend-api.py backend/src/main/java/com/fitmate frontend/src/api/endpoints.ts --frontend-client frontend/src/api/client.ts` → `[OK]`

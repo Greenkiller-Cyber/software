@@ -11,7 +11,10 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 模板仓储实现（只读）。
+ * 模板仓储实现。
+ *
+ * <p>写侧只做"落库"，不做权限与状态判断 —— 那些属于 application 层，
+ * 否则同一套规则会在 controller / service / repository 三处各写一遍。
  */
 @Repository
 public class TemplateRepositoryImpl implements TemplateRepository {
@@ -55,7 +58,63 @@ public class TemplateRepositoryImpl implements TemplateRepository {
                 .toList();
     }
 
+    @Override
+    public Optional<Template> findById(Long templateId) {
+        return Optional.ofNullable(templateMapper.selectById(templateId)).map(this::toDomain);
+    }
+
+    @Override
+    public List<Template> listByOwner(Long ownerId) {
+        return templateMapper.selectList(Wrappers.<TemplateDO>lambdaQuery()
+                        .eq(TemplateDO::getOwnerId, ownerId)
+                        .orderByDesc(TemplateDO::getUpdatedAt))
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    public Template create(Template template) {
+        TemplateDO d = new TemplateDO();
+        d.setOwnerId(template.ownerId());
+        d.setName(template.name());
+        d.setDescription(template.description());
+        d.setGoal(template.goal().name());
+        d.setDaysPerWeek(template.daysPerWeek());
+        d.setStatus(template.status());
+        d.setVersion(1);
+        templateMapper.insert(d);
+        return new Template(d.getId(), d.getOwnerId(), d.getName(), d.getDescription(),
+                template.goal(), template.daysPerWeek(), d.getStatus(), 1);
+    }
+
+    @Override
+    public void updateMeta(Long templateId, String name, String description, int daysPerWeek) {
+        TemplateDO d = new TemplateDO();
+        d.setId(templateId);
+        d.setName(name);
+        d.setDescription(description);
+        d.setDaysPerWeek(daysPerWeek);
+        templateMapper.updateById(d);
+    }
+
+    @Override
+    public void replaceItems(Long templateId, List<TemplateItem> items) {
+        templateItemMapper.deleteByTemplateId(templateId);
+        for (TemplateItem item : items) {
+            templateItemMapper.insertOne(templateId, item.dayIndex(), item.orderNo(),
+                    item.exerciseId(), item.sets(), item.reps(), item.restSec());
+        }
+    }
+
+    @Override
+    public void softDelete(Long templateId) {
+        templateMapper.deleteById(templateId);
+    }
+
     private Template toDomain(TemplateDO d) {
-        return new Template(d.getId(), d.getName(), TrainingGoal.of(d.getGoal()), d.getDaysPerWeek());
+        return new Template(d.getId(), d.getOwnerId(), d.getName(), d.getDescription(),
+                TrainingGoal.of(d.getGoal()), d.getDaysPerWeek() == null ? 0 : d.getDaysPerWeek(),
+                d.getStatus(), d.getVersion() == null ? 1 : d.getVersion());
     }
 }

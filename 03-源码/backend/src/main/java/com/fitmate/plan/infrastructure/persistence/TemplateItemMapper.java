@@ -1,5 +1,7 @@
 package com.fitmate.plan.infrastructure.persistence;
 
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -29,4 +31,30 @@ public interface TemplateItemMapper {
              ORDER BY ti.day_index, ti.order_no
             """)
     List<TemplateItemRow> findRows(@Param("templateId") Long templateId);
+
+    /**
+     * 插入一条动作项。
+     *
+     * <p>逐条参数而不是传领域记录：MyBatis 的属性访问基于 getter，
+     * record 只有 {@code dayIndex()} 这类访问器，直接传 record 在部分版本上取不到值。
+     */
+    @Insert("""
+            INSERT INTO t_template_item
+                (template_id, day_index, order_no, exercise_id, sets, reps, rest_sec)
+            VALUES
+                (#{templateId}, #{dayIndex}, #{orderNo}, #{exerciseId}, #{sets}, #{reps}, #{restSec})
+            """)
+    void insertOne(@Param("templateId") Long templateId,
+                   @Param("dayIndex") int dayIndex,
+                   @Param("orderNo") int orderNo,
+                   @Param("exerciseId") Long exerciseId,
+                   @Param("sets") int sets,
+                   @Param("reps") int reps,
+                   @Param("restSec") int restSec);
+
+    @Delete("DELETE FROM t_template_item WHERE template_id = #{templateId}")
+    void deleteByTemplateId(@Param("templateId") Long templateId);
+
+    @Select("SELECT COUNT(*) FROM t_template_item WHERE template_id = #{templateId}")
+    int countByTemplateId(@Param("templateId") Long templateId);
 }

@@ -16,6 +16,8 @@ public record ExerciseVO(
         String equipmentLabel,
         int difficulty,
         String tips,
-        String demoUrl
+        String demoUrl,
+        /** 管理端需要区分启用/停用，会员端只会拿到启用的 */
+        boolean enabled
 ) {
 }

@@ -10,7 +10,7 @@ const auth = useAuthStore()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
-const form = reactive({ phone: '13800000001', password: 'fitmate123' })
+const form = reactive({ phone: '', password: '' })
 
 const rules: FormRules = {
   phone: [
@@ -85,15 +85,6 @@ async function handleSubmit() {
           登录
         </el-button>
       </el-form>
-
-      <div class="login__hint">
-        <p class="login__hint-title">演示账号（种子数据）</p>
-        <ul class="login__hint-list">
-          <li>会员 张伟：13800000001 / fitmate123</li>
-          <li>教练 李强：13800000002 / fitmate123</li>
-          <li>管理员：13800000003 / fitmate123</li>
-        </ul>
-      </div>
     </div>
 
     <p class="login__foot">FitMate · 软件体系结构课程项目</p>
@@ -154,28 +145,6 @@ async function handleSubmit() {
 .login__submit {
   width: 100%;
   margin-top: 4px;
-}
-
-.login__hint {
-  margin-top: 20px;
-  padding: 12px 14px;
-  background: #f7f9fc;
-  border: 1px dashed var(--fm-border);
-  border-radius: 8px;
-  font-size: 12px;
-  color: var(--fm-text-secondary);
-}
-
-.login__hint-title {
-  margin: 0 0 6px;
-  font-weight: 600;
-  color: var(--fm-text);
-}
-
-.login__hint-list {
-  margin: 0;
-  padding-left: 16px;
-  line-height: 1.7;
 }
 
 .login__foot {

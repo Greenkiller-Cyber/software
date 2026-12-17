@@ -19,6 +19,24 @@ const templates = ref<TemplateVO[]>([])
 const activeWeek = ref(1)
 const progress = ref<PlanProgressVO | null>(null)
 
+// ---------------- 选模板（个性化的入口） ----------------
+/** 会员点选的模板；不选就不让生成 —— "随便给一套"正是之前最被诟病的地方 */
+const selectedTemplateId = ref<number | null>(null)
+const goalFilter = ref<string>('')
+const GOAL_TABS: { value: string; label: string }[] = [
+  { value: '', label: '全部' },
+  { value: 'HYPERTROPHY', label: '增肌' },
+  { value: 'FAT_LOSS', label: '减脂' },
+  { value: 'TONE', label: '塑形' },
+  { value: 'STRENGTH', label: '力量' },
+]
+const filteredTemplates = computed(() =>
+  goalFilter.value ? templates.value.filter((t) => t.goal === goalFilter.value) : templates.value,
+)
+const selectedTemplate = computed(
+  () => templates.value.find((t) => t.id === selectedTemplateId.value) ?? null,
+)
+
 // ---------------- 动作替换（FR-11） ----------------
 const exercises = ref<Exercise[]>([])
 const swapVisible = ref(false)
@@ -40,9 +58,8 @@ const swapCandidates = computed<Exercise[]>(() => {
 const GOAL_LABEL: Record<string, string> = {
   HYPERTROPHY: '增肌',
   FAT_LOSS: '减脂',
+  TONE: '塑形',
   STRENGTH: '力量',
-  ENDURANCE: '耐力',
-  GENERAL: '综合',
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -128,12 +145,19 @@ async function loadTemplates() {
 }
 
 async function handleGenerate() {
+  if (!selectedTemplateId.value) {
+    ElMessage.warning('先选一套模板：不同模板的动作、组次、每周频率都不一样')
+    return
+  }
   generating.value = true
   try {
-    const created = await generatePlan()
+    const created = await generatePlan(selectedTemplateId.value)
     plan.value = created
     activeWeek.value = created.currentWeek || 1
-    ElMessage.success(`计划已生成：${created.totalWeeks} 周 / ${created.days.length} 个训练日`)
+    progress.value = await fetchPlanProgress()
+    ElMessage.success(
+      `已按《${created.templateName ?? '所选模板'}》生成：${created.totalWeeks} 周 / ${created.days.length} 个训练日`,
+    )
   } catch {
     // 409（已有进行中的计划）等错误已由拦截器提示
     await load()
@@ -192,8 +216,14 @@ onMounted(async () => {
       <div v-if="plan" class="plan-actions">
         <el-button plain @click="handleAbandon">放弃计划</el-button>
       </div>
-      <el-button v-else type="primary" :loading="generating" @click="handleGenerate">
-        生成 4 周计划
+      <el-button
+        v-else
+        type="primary"
+        :loading="generating"
+        :disabled="!selectedTemplateId"
+        @click="handleGenerate"
+      >
+        用所选模板生成计划
       </el-button>
     </div>
 
@@ -202,6 +232,7 @@ onMounted(async () => {
       <div class="plan-head">
         <div class="plan-head__main">
           <span class="plan-head__goal">{{ GOAL_LABEL[plan.goal] ?? plan.goal }}</span>
+          <span v-if="plan.templateName" class="plan-head__tpl">《{{ plan.templateName }}》</span>
           <el-tag :type="plan.status === 'ACTIVE' ? 'success' : 'info'" size="small">
             {{ STATUS_LABEL[plan.status] ?? plan.status }}
           </el-tag>
@@ -291,34 +322,65 @@ onMounted(async () => {
       </el-tabs>
     </template>
 
-    <!-- 没有计划 -->
+    <!-- 没有计划：先选模板，再生成 -->
     <template v-else>
-      <div class="fm-card empty-card">
-        <h3 class="empty-card__title">还没有进行中的计划</h3>
-        <p class="empty-card__desc">
-          计划会根据档案里的训练目标（增肌 / 减脂）和可用器械，从已上架的模板里挑一套，
-          再排成 4 周的训练日。生成后可以随时放弃重来。
-        </p>
-        <el-button type="primary" :loading="generating" @click="handleGenerate">
-          生成 4 周计划
-        </el-button>
-      </div>
+      <div class="fm-card picker-card">
+        <div class="picker-card__head">
+          <div>
+            <h3 class="picker-card__title">选一套模板，生成你的 4 周计划</h3>
+            <p class="picker-card__desc">
+              模板由教练编排、管理员审核上架。不同模板的动作、组次、每周频率都不同 ——
+              选你练得下去的那一套，生成后内容会快照固定，模板改版不影响你。
+            </p>
+          </div>
+          <el-radio-group v-model="goalFilter" size="small">
+            <el-radio-button v-for="g in GOAL_TABS" :key="g.value" :value="g.value">
+              {{ g.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
 
-      <div v-if="templates.length" class="fm-card">
-        <div class="fm-card__head">可用模板（{{ templates.length }}）</div>
-        <div class="fm-card__body">
-          <el-table :data="templates" size="small">
-            <el-table-column prop="name" label="模板" min-width="200" />
-            <el-table-column label="目标" width="100">
-              <template #default="{ row }">{{ GOAL_LABEL[row.goal] ?? row.goal }}</template>
-            </el-table-column>
-            <el-table-column label="每周练" width="100">
-              <template #default="{ row }">{{ row.daysPerWeek }} 天</template>
-            </el-table-column>
-          </el-table>
-          <p class="fm-hint">
-            模板由教练编排、管理员审核上架；生成计划时只会用「已发布」状态的模板。
-          </p>
+        <div v-loading="!templates.length" class="template-grid">
+          <button
+            v-for="tpl in filteredTemplates"
+            :key="tpl.id"
+            type="button"
+            class="template-card"
+            :class="{ 'template-card--active': tpl.id === selectedTemplateId }"
+            @click="selectedTemplateId = tpl.id"
+          >
+            <div class="template-card__top">
+              <span class="template-card__goal">{{ tpl.goalLabel }}</span>
+              <span class="template-card__days">{{ tpl.daysPerWeek }} 天/周</span>
+            </div>
+            <div class="template-card__name">{{ tpl.name }}</div>
+            <p class="template-card__desc">{{ tpl.description ?? '教练还没写简介' }}</p>
+            <div class="template-card__foot">
+              <span>教练 {{ tpl.ownerName }}</span>
+              <span>{{ tpl.itemCount }} 个动作项</span>
+            </div>
+          </button>
+          <el-empty
+            v-if="templates.length && !filteredTemplates.length"
+            description="这个目标下还没有上架的模板，换个目标看看"
+          />
+        </div>
+
+        <div class="picker-card__foot">
+          <span class="picker-card__picked">
+            <template v-if="selectedTemplate">
+              已选《{{ selectedTemplate.name }}》· {{ selectedTemplate.itemCount }} 个动作项
+            </template>
+            <template v-else>还没选模板</template>
+          </span>
+          <el-button
+            type="primary"
+            :loading="generating"
+            :disabled="!selectedTemplateId"
+            @click="handleGenerate"
+          >
+            生成 4 周计划
+          </el-button>
         </div>
       </div>
     </template>
@@ -479,6 +541,11 @@ onMounted(async () => {
   font-weight: 650;
 }
 
+.plan-head__tpl {
+  font-size: 13px;
+  color: var(--fm-text-secondary);
+}
+
 .plan-head__meta {
   display: flex;
   align-items: center;
@@ -527,26 +594,119 @@ onMounted(async () => {
   background: #fafbfc;
 }
 
-.empty-card {
-  padding: 28px;
-  text-align: center;
+.picker-card {
+  padding: 18px;
 }
 
-.empty-card__title {
-  margin: 0 0 8px;
+.picker-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.picker-card__title {
+  margin: 0 0 6px;
   font-size: 16px;
 }
 
-.empty-card__desc {
-  max-width: 560px;
-  margin: 0 auto 16px;
+.picker-card__desc {
+  max-width: 620px;
+  margin: 0;
   color: var(--fm-text-secondary);
+  font-size: 13px;
   line-height: 1.7;
 }
 
-.fm-hint {
-  margin: 10px 0 0;
-  color: #98a2b3;
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  min-height: 120px;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid var(--fm-border);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  font: inherit;
+  color: inherit;
+}
+
+.template-card:hover {
+  border-color: #a8c7fa;
+  box-shadow: 0 4px 14px rgba(64, 158, 255, 0.12);
+}
+
+.template-card--active {
+  border-color: var(--fm-primary, #409eff);
+  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.16);
+  transform: translateY(-1px);
+}
+
+.template-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 12px;
+}
+
+.template-card__goal {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eef4ff;
+  color: #3b74d1;
+  font-weight: 600;
+}
+
+.template-card__days {
+  color: var(--fm-text-secondary);
+}
+
+.template-card__name {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.template-card__desc {
+  margin: 0;
+  flex: 1;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fm-text-secondary);
+}
+
+.template-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px dashed var(--fm-border);
+  font-size: 12px;
+  color: #98a2b3;
+}
+
+.picker-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--fm-border);
+}
+
+.picker-card__picked {
+  font-size: 13px;
+  color: var(--fm-text-secondary);
 }
 </style>

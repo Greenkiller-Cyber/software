@@ -6,6 +6,7 @@ import com.fitmate.common.BizException;
 import com.fitmate.common.ErrorCode;
 import com.fitmate.plan.application.dto.PlanProgressVO;
 import com.fitmate.plan.application.dto.PlanVO;
+import com.fitmate.plan.application.dto.TemplateDetailVO;
 import com.fitmate.plan.application.dto.TemplateVO;
 import com.fitmate.plan.domain.Plan;
 import com.fitmate.plan.domain.PlanDay;
@@ -19,6 +20,10 @@ import com.fitmate.account.application.MemberProfileQueryService;
 import com.fitmate.exercise.application.ExerciseQueryService;
 import com.fitmate.exercise.application.dto.ExerciseVO;
 import com.fitmate.plan.domain.TrainingGoal;
+import com.fitmate.plan.domain.UserNamePort;
+import com.fitmate.plan.controller.dto.TemplateCreateRequest;
+import com.fitmate.plan.controller.dto.TemplateItemRequest;
+import com.fitmate.plan.controller.dto.TemplateUpdateRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -58,17 +63,20 @@ public class PlanService {
     private final MemberProfileQueryService profileQueryService;
     private final ExerciseQueryService exerciseQueryService;
     private final ObjectMapper objectMapper;
+    private final UserNamePort userNamePort;
 
     public PlanService(PlanRepository planRepository,
                        TemplateRepository templateRepository,
                        MemberProfileQueryService profileQueryService,
                        ExerciseQueryService exerciseQueryService,
-                       ObjectMapper objectMapper) {
+                       ObjectMapper objectMapper,
+                       UserNamePort userNamePort) {
         this.planRepository = planRepository;
         this.templateRepository = templateRepository;
         this.profileQueryService = profileQueryService;
         this.exerciseQueryService = exerciseQueryService;
         this.objectMapper = objectMapper;
+        this.userNamePort = userNamePort;
     }
 
     /**
@@ -77,7 +85,7 @@ public class PlanService {
      * @throws BizException 已有进行中计划（409）、没有可用模板（404）
      */
     @Transactional
-    public PlanVO generate(Long memberId) {
+    public PlanVO generate(Long memberId, Long templateId) {
         Optional<Plan> existing = planRepository.findActiveByMember(memberId);
         if (existing.isPresent()) {
             throw new BizException(ErrorCode.CONFLICT,
@@ -87,9 +95,20 @@ public class PlanService {
         MemberProfileQueryService.ProfileView profile = profileQueryService.require(memberId);
         TrainingGoal goal = TrainingGoal.of(profile.goal());
 
-        Template template = templateRepository.findPublishedByGoal(goal)
-                .or(() -> templateRepository.listPublished().stream().findFirst())
-                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "暂无可用训练模板"));
+        // 会员显式选了模板就用它 —— 这是"个性化"的关键：目标只是默认推荐，不是判决。
+        // 选中的模板必须已上架：草稿/待审的模板结构随时会变，练到一半被改掉是最糟的体验。
+        Template template;
+        if (templateId != null) {
+            template = templateRepository.findById(templateId)
+                    .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "模板不存在：" + templateId));
+            if (!"PUBLISHED".equals(template.status())) {
+                throw new BizException(ErrorCode.CONFLICT, "该模板还未上架，暂时不能用来生成计划");
+            }
+        } else {
+            template = templateRepository.findPublishedByGoal(goal)
+                    .or(() -> templateRepository.listPublished().stream().findFirst())
+                    .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "暂无可用训练模板"));
+        }
 
         List<TemplateItem> items = templateRepository.findItems(template.id());
         if (items.isEmpty()) {
@@ -100,13 +119,13 @@ public class PlanService {
         List<Snapshot.DaySnap> snapshotDays = buildSnapshotDays(template, items);
         String snapshotJson = writeSnapshot(snapshotDays);
 
-        Plan toCreate = new Plan(null, memberId, template.id(), goal, startDate,
+        Plan toCreate = new Plan(null, memberId, template.id(), template.goal(), startDate,
                 DEFAULT_WEEKS, 1, PlanStatus.ACTIVE, snapshotJson);
 
         List<PlanDay> days = buildPlanDays(startDate, snapshotDays);
         Plan saved = planRepository.create(toCreate, days);
 
-        return toVO(saved, days, snapshotDays);
+        return toVO(saved, days, snapshotDays, template.name());
     }
 
     @Transactional(readOnly = true)
@@ -114,12 +133,158 @@ public class PlanService {
         Plan plan = planRepository.findActiveByMember(memberId)
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "当前没有进行中的计划"));
         List<PlanDay> days = planRepository.findDays(plan.id());
-        return toVO(plan, days, readSnapshot(plan.snapshotJson()));
+        String templateName = plan.sourceTemplateId() == null ? null
+                : templateRepository.findById(plan.sourceTemplateId())
+                        .map(Template::name).orElse(null);
+        return toVO(plan, days, readSnapshot(plan.snapshotJson()), templateName);
     }
 
     @Transactional(readOnly = true)
     public List<TemplateVO> listTemplates() {
-        return TemplateVO.of(templateRepository.listPublished());
+        return enrich(templateRepository.listPublished());
+    }
+
+    /** 教练看自己的模板（含草稿 / 待审 / 已上架 / 被驳回）。 */
+    @Transactional(readOnly = true)
+    public List<TemplateVO> listMyTemplates(Long ownerId) {
+        return enrich(templateRepository.listByOwner(ownerId));
+    }
+
+    /**
+     * 新建模板草稿。
+     *
+     * <p>为什么强制带完整动作清单：空模板一旦被提交审核，审核员看到的是白纸，
+     * 而且"先建壳后填"会让列表里出现一堆没有内容的条目。
+     */
+    @Transactional
+    public TemplateVO createTemplate(Long ownerId, TemplateCreateRequest request) {
+        List<TemplateItem> items = validateAndConvert(request.items(),
+                requireGoal(request.goal()), request.daysPerWeek());
+
+        Template created = templateRepository.create(new Template(
+                null, ownerId, request.name().trim(), trimToNull(request.description()),
+                requireGoal(request.goal()), request.daysPerWeek(), "DRAFT", 1));
+        templateRepository.replaceItems(created.id(), items);
+
+        return TemplateVO.of(created, userNamePort.nicknameOf(ownerId), items.size());
+    }
+
+    /**
+     * 修改自己的草稿模板。
+     *
+     * <p>只有草稿与被驳回的能改：已提交审核的改了，审核员看的是旧版本；
+     * 已上架的改了，会员正在练的计划与模板对不上（计划有快照兜底，但列表会失真）。
+     */
+    @Transactional
+    public TemplateVO updateTemplate(Long ownerId, Long templateId, TemplateUpdateRequest request) {
+        Template existing = requireEditable(templateId, ownerId);
+        List<TemplateItem> items = validateAndConvert(request.items(),
+                existing.goal(), request.daysPerWeek());
+
+        templateRepository.updateMeta(templateId, request.name().trim(),
+                trimToNull(request.description()), request.daysPerWeek());
+        templateRepository.replaceItems(templateId, items);
+
+        Template updated = templateRepository.findById(templateId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "模板不存在：" + templateId));
+        return TemplateVO.of(updated, userNamePort.nicknameOf(ownerId), items.size());
+    }
+
+    /** 删除自己的草稿（逻辑删除）。已上架的必须先下架，避免正在用的模板突然消失。 */
+    @Transactional
+    public void deleteTemplate(Long ownerId, Long templateId) {
+        requireEditable(templateId, ownerId);
+        templateRepository.softDelete(templateId);
+    }
+
+    /**
+     * 模板详情（编辑回填用）。
+     *
+     * <p>可见性规则：已上架的对所有人可见（会员要能看动作清单）；
+     * 草稿/待审/被驳回的只有创建者和管理员能看 —— 半成品不该出现在会员视野里。
+     */
+    @Transactional(readOnly = true)
+    public TemplateDetailVO getTemplateDetail(Long userId, String role, Long templateId) {
+        Template template = templateRepository.findById(templateId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "模板不存在：" + templateId));
+        if (!"PUBLISHED".equals(template.status())
+                && !template.ownedBy(userId)
+                && !"ADMIN".equals(role)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "只能查看自己创建的模板");
+        }
+        List<TemplateItem> items = templateRepository.findItems(templateId);
+        return TemplateDetailVO.of(template, userNamePort.nicknameOf(template.ownerId()), items);
+    }
+
+    private Template requireEditable(Long templateId, Long ownerId) {
+        Template template = templateRepository.findById(templateId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "模板不存在：" + templateId));
+        if (!template.ownedBy(ownerId)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "只能修改自己创建的模板");
+        }
+        if (!template.isEditableStatus()) {
+            throw new BizException(ErrorCode.CONFLICT,
+                    "当前状态（" + template.status() + "）不允许修改，只有草稿或被驳回的模板可以编辑");
+        }
+        return template;
+    }
+
+    private List<TemplateVO> enrich(List<Template> templates) {
+        List<TemplateVO> list = new ArrayList<>(templates.size());
+        for (Template template : templates) {
+            int itemCount = templateRepository.findItems(template.id()).size();
+            list.add(TemplateVO.of(template, userNamePort.nicknameOf(template.ownerId()), itemCount));
+        }
+        return list;
+    }
+
+    private TrainingGoal requireGoal(String raw) {
+        try {
+            return TrainingGoal.valueOf(raw.trim().toUpperCase());
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new BizException(ErrorCode.PARAM_INVALID,
+                    "目标只能是 HYPERTROPHY / FAT_LOSS / TONE / STRENGTH");
+        }
+    }
+
+    /**
+     * 校验并转换动作项。
+     *
+     * <p>三条硬约束：
+     * <ol>
+     *   <li>训练日不能超过每周天数（否则"每周 3 练"却排了第 4 天，生成计划时那天永远轮不到）；</li>
+     *   <li>动作必须存在且启用（外键能挡住不存在，但挡不住"已停用"）；</li>
+     *   <li>同一天内顺序不能重复（前端换行时容易重复，重复会导致渲染顺序不确定）。</li>
+     * </ol>
+     */
+    private List<TemplateItem> validateAndConvert(List<TemplateItemRequest> requests,
+                                                  TrainingGoal goal, int daysPerWeek) {
+        Map<String, Boolean> seen = new LinkedHashMap<>();
+        List<TemplateItem> items = new ArrayList<>(requests.size());
+        for (TemplateItemRequest req : requests) {
+            if (req.dayIndex() > daysPerWeek) {
+                throw new BizException(ErrorCode.PARAM_INVALID,
+                        "第 " + req.dayIndex() + " 个训练日超过了每周 " + daysPerWeek + " 天的设置");
+            }
+            String slot = req.dayIndex() + "-" + req.orderNo();
+            if (seen.put(slot, Boolean.TRUE) != null) {
+                throw new BizException(ErrorCode.PARAM_INVALID,
+                        "第 " + req.dayIndex() + " 天的第 " + req.orderNo() + " 个位置重复了");
+            }
+            ExerciseVO exercise = exerciseQueryService.getById(req.exerciseId());
+
+            items.add(new TemplateItem(req.dayIndex(), req.orderNo(), req.exerciseId(),
+                    exercise.name(), req.sets(), req.reps(), req.restSec()));
+        }
+        return items;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /**
@@ -259,7 +424,10 @@ public class PlanService {
         planRepository.updateSnapshot(planId, writeSnapshot(newDays));
         planRepository.updateDayFocus(planId, dayIndex, updated.focus());
 
-        return toVO(plan, days, newDays);
+        String templateName = plan.sourceTemplateId() == null ? null
+                : templateRepository.findById(plan.sourceTemplateId())
+                        .map(Template::name).orElse(null);
+        return toVO(plan, days, newDays, templateName);
     }
 
     private Integer rate(int done, int planned) {
@@ -308,7 +476,8 @@ public class PlanService {
         return days;
     }
 
-    private PlanVO toVO(Plan plan, List<PlanDay> days, List<Snapshot.DaySnap> snapshotDays) {
+    private PlanVO toVO(Plan plan, List<PlanDay> days, List<Snapshot.DaySnap> snapshotDays,
+                        String templateName) {
         Map<Integer, Snapshot.DaySnap> byDayIndex = new LinkedHashMap<>();
         snapshotDays.forEach(s -> byDayIndex.put(s.dayIndex(), s));
 
@@ -325,7 +494,7 @@ public class PlanService {
                 .toList();
 
         return new PlanVO(plan.id(), plan.goal().name(), plan.status().name(), plan.startDate(),
-                plan.totalWeeks(), resolveCurrentWeek(plan), dayVOs);
+                plan.totalWeeks(), resolveCurrentWeek(plan), dayVOs, templateName);
     }
 
     /** 当前周次按"起始日到今天过了几周"实时计算，不依赖定时任务回写，读的时候永远是对的。 */

@@ -13,7 +13,9 @@ public record Exercise(
         Equipment equipment,
         int difficulty,
         String demoUrl,
-        String tips
+        String tips,
+        /** 是否启用：动作是字典数据，删除一律走停用，历史计划还要靠 id 找到名字 */
+        boolean enabled
 ) {
 
     /**

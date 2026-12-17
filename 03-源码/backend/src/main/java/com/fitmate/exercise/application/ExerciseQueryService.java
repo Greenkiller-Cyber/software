@@ -28,9 +28,18 @@ public class ExerciseQueryService {
 
     @Transactional(readOnly = true)
     public List<ExerciseVO> list(MuscleGroup muscleGroup, Equipment equipment) {
-        return exerciseRepository.findEnabled(muscleGroup, equipment).stream()
-                .map(this::toVO)
-                .toList();
+        return list(muscleGroup, equipment, false);
+    }
+
+    /**
+     * @param includeDisabled 管理端需要看停用动作（否则停用后就再也点不到"启用"）
+     */
+    @Transactional(readOnly = true)
+    public List<ExerciseVO> list(MuscleGroup muscleGroup, Equipment equipment, boolean includeDisabled) {
+        List<Exercise> found = includeDisabled
+                ? exerciseRepository.findAll(muscleGroup, equipment)
+                : exerciseRepository.findEnabled(muscleGroup, equipment);
+        return found.stream().map(this::toVO).toList();
     }
 
     @Transactional(readOnly = true)
@@ -50,7 +59,8 @@ public class ExerciseQueryService {
                 e.equipment() == null ? null : e.equipment().getLabel(),
                 e.difficulty(),
                 e.tips(),
-                e.demoUrl()
+                e.demoUrl(),
+                e.enabled()
         );
     }
 }

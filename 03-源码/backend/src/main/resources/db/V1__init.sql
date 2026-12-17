@@ -120,6 +120,7 @@ CREATE TABLE t_template (
     id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
     owner_id        BIGINT UNSIGNED NOT NULL                COMMENT '创建者（教练/用户）',
     name            VARCHAR(64)     NOT NULL                COMMENT '模板名',
+    description     VARCHAR(255)    NULL                    COMMENT '模板简介（适合谁、怎么练）',
     goal            ENUM('HYPERTROPHY','FAT_LOSS','TONE','STRENGTH') NOT NULL COMMENT '适配目标',
     days_per_week   TINYINT UNSIGNED NOT NULL DEFAULT 3     COMMENT '每周训练天数',
     status          ENUM('DRAFT','PENDING','APPROVED','REJECTED','PUBLISHED','OFFLINE') NOT NULL DEFAULT 'DRAFT' COMMENT '审核流状态',
