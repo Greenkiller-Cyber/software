@@ -1,0 +1,14 @@
+flowchart LR
+  U[客户端] -->|POST /sets| C[SessionController]
+  C --> S[RecordSetService]
+  S -->|同一本地事务| T1[(t_set_record)]
+  S -->|同一本地事务| T2[(t_outbox NEW)]
+  S -->|200，不等聚合| U
+  R[OutboxRelay 每 5s] -->|扫描 NEW| T2
+  R -->|投递成功标 SENT| E[EventRouter]
+  E --> A1[DailyStatAggregator]
+  E --> A2[SessionNotifier]
+  A1 --> D[(t_daily_stat upsert)]
+  A1 --> L[(t_event_consume_log)]
+  A2 --> N[(t_notification)]
+  A2 --> L

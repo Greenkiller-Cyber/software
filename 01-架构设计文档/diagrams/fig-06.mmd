@@ -1,0 +1,5 @@
+graph TD
+  P[接入层 Controller] --> A[应用层 Service]
+  A --> D[领域层 Domain]
+  A --> I[基础设施层 Repository]
+  I --> DB[(数据库)]

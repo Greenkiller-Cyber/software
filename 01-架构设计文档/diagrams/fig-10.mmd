@@ -1,0 +1,27 @@
+sequenceDiagram
+  autonumber
+  actor C as 教练
+  participant G as AuthInterceptor
+  participant S as CoachQueryService
+  participant DP as DataPermissionHandler
+  participant A as AuditController
+  C->>G: GET /members/{id}/stats
+  G->>G: 解析 JWT 得到 userId/role
+  G->>S: 校验角色 = COACH
+  S->>DP: 查询有效授权（memberId, coachId, now）
+  alt 无授权或已过期
+    DP-->>S: empty
+    S-->>G: 403 AUTH_1003（且不返回"该学员是否存在"）
+    G-->>C: 403 统一错误体
+  else 有授权
+    DP-->>S: scope = TRAINING_LOG
+    S-->>C: 200 + 授权范围内数据（敏感字段脱敏）
+  end
+  Note over A: 另一条失败路径：并发审核
+  C->>A: POST /audits/{id}/decision (version=3)
+  A->>A: 乐观锁 update ... where version = 3
+  alt 影响行数 = 0
+    A-->>C: 409 已被他人处理，请刷新
+  else 成功
+    A-->>C: 200
+  end

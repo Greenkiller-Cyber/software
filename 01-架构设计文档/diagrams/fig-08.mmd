@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  actor M as 健身者
+  participant C as PlanController
+  participant S as PlanApplicationService
+  participant P as ProfileQuery
+  participant X as ExerciseQuery
+  participant R as PlanRuleStrategy
+  participant DB as PlanRepository
+  M->>C: POST /plans（无请求体，取档案）
+  C->>C: 参数校验（目标/频率/器械）
+  C->>S: generate(request, currentUser)
+  S->>P: loadProfile(userId)
+  P-->>S: 档案（含器械位掩码、训练年限）
+  alt 档案缺失
+    S-->>C: BizException(PROFILE_INCOMPLETE)
+    C-->>M: 400 + 缺失字段清单
+  else 档案完整
+    S->>R: chooseSkeleton(goal, daysPerWeek, years)
+    R-->>S: 分化骨架（如 上下肢二分化 × 4 天）
+    S->>X: candidates(equipmentMask, muscleQuota)
+    X-->>S: 候选动作（按肌群分组）
+    S->>R: fillDays(skeleton, candidates)
+    R-->>S: 4 周 × N 训练日的动作编排
+    S->>S: 校验（同日动作不重复、单日 4–6 个）
+    S->>DB: save(plan, days) 事务内
+    DB-->>S: planId
+    S-->>C: PlanVO
+    C-->>M: 200 + 计划预览
+  end

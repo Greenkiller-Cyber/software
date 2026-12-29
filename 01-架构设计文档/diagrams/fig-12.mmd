@@ -1,0 +1,17 @@
+flowchart LR
+  A[客户端提交组次] --> B[(t_set_record)]
+  B --> C{MQ<br/>stat.daily.aggregate}
+  C --> D[消费者 upsert]
+  D --> E[(t_daily_stat)]
+  E --> F[标识数据已更新（缓存为预留，本期无失效动作）]
+  F --> G[前端查询]
+  G --> H{缓存命中?}
+  H -- 是 --> I[返回缓存]
+  H -- 否 --> J[读 t_daily_stat]
+  J --> K[回填缓存 TTL 10min]
+  E --> L[周一 02:00 定时]
+  L --> M[(t_weekly_report)]
+  B -.每年归档.-> N[(t_set_record_archive)]
+  style B fill:#e8f4ff
+  style E fill:#e8f4ff
+  style M fill:#e8f4ff

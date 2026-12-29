@@ -1,0 +1,7 @@
+stateDiagram-v2
+  [*] --> 待提交PENDING: 教练注册（种子/注册时创建，无工单）
+  待提交PENDING --> 审核中PENDING: 提交资质（建工单）
+  审核中PENDING --> 已通过ACTIVE: 管理员通过
+  审核中PENDING --> 已驳回REJECTED: 管理员驳回（必填理由）
+  已驳回REJECTED --> 审核中PENDING: 补齐材料后重提
+  已通过ACTIVE --> [*]

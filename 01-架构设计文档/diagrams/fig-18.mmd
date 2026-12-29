@@ -1,0 +1,8 @@
+stateDiagram-v2
+  [*] --> 草稿DRAFT
+  草稿DRAFT --> 待审核PENDING: 提交审核（教练本人或管理员代提）
+  待审核PENDING --> 已上架PUBLISHED: 通过（同一事务内落库）
+  待审核PENDING --> 已驳回REJECTED: 驳回（必须写理由，version+1）
+  已驳回REJECTED --> 待审核PENDING: 修改后重新提交
+  已上架PUBLISHED --> 已下架OFFLINE: 下架（管理员或作者本人，条件更新 WHERE status='PUBLISHED'）
+  已上架PUBLISHED --> [*]

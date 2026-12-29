@@ -1,0 +1,20 @@
+graph TD
+  subgraph 公网
+    U[浏览器 / 手机浏览器]
+  end
+  subgraph 单台服务器 2C4G
+    NG[Nginx :80/:443<br/>静态资源 + 反向代理]
+    APP[fitmate-backend :8080<br/>Spring Boot]
+    DB[(MySQL 8 :3306)]
+    RD[(Redis 7 :6379)]
+    MQ[[RabbitMQ :5672]]
+    MINIO[MinIO :9000<br/>可选]
+  end
+  U -->|HTTPS| NG
+  NG -->|/api/**| APP
+  NG -->|静态文件| U
+  APP --> DB
+  APP --> RD
+  APP --> MQ
+  APP -.可选.-> MINIO
+  DB -.每日备份.-> BK[(备份文件 / 本地磁盘)]

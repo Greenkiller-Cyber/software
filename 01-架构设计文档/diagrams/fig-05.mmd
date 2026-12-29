@@ -1,0 +1,19 @@
+graph TD
+  subgraph 客户端
+    WEB[Web 前端]
+  end
+  subgraph 服务端
+    GW[API 网关 / BFF]
+    S1[业务服务]
+    JOB[定时任务]
+  end
+  subgraph 存储
+    DB[(主库)]
+    RD[(缓存<br/>预留)]
+    MQ[[消息队列<br/>预留]]
+  end
+  WEB --> GW
+  GW --> S1
+  S1 --> DB
+  S1 -.预留.-> RD
+  S1 -.默认进程内.-> MQ

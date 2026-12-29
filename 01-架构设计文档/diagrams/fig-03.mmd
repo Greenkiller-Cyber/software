@@ -1,0 +1,9 @@
+graph LR
+  M[健身者] --> S[FitMate]
+  C[教练] --> S
+  A[管理员] --> S
+  S --> DB[(MySQL 8<br/>业务与聚合数据)]
+  S -.预留.-> RD[(Redis 7<br/>统计缓存：设计预留)]
+  S -.预留.-> MQ[[RabbitMQ<br/>异步：默认不启用]]
+  S -.可选.-> FS[MinIO / 本地磁盘<br/>照片与示范素材]
+  style S fill:#e8f4ff,stroke:#1f6feb,stroke-width:2px

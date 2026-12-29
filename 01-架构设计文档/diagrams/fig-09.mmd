@@ -1,0 +1,26 @@
+sequenceDiagram
+  autonumber
+  actor M as 健身者
+  participant E as ExecutionController
+  participant S as SessionApplicationService
+  participant DB as SetRecordRepository
+  participant MQ as RabbitMQ
+  participant K as StatAggregateConsumer
+  participant ST as DailyStatRepository
+  participant RD as Redis
+  M->>E: POST /sessions/{sid}/sets
+  E->>S: recordSet(cmd)
+  S->>DB: 幂等校验（clientToken）
+  alt 重复提交
+    DB-->>S: 已存在记录
+    S-->>E: 返回首次结果（200，不重复计算）
+  else 首次提交
+    S->>DB: insert SetRecord
+    S->>MQ: publish stat.daily.aggregate{eventId, memberId, date}
+    S-->>E: 201 + 本次累计容量
+    E-->>M: 响应（<200ms，不等聚合）
+    MQ->>K: 投递（至少一次）
+    K->>K: 幂等键检查（t_event_consume_log）
+    K->>ST: upsert daily_stat（tonnage += Δ）
+    Note over K,RD: 缓存为设计预留，本期无失效动作
+  end

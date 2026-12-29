@@ -1,0 +1,28 @@
+classDiagram
+  class User
+  class MemberProfile
+  class Coach
+  class CoachAuthorization
+  class Exercise
+  class Template
+  class TemplateItem
+  class Plan
+  class PlanDay
+  class WorkoutSession
+  class SetRecord
+  class DailyStat
+  class AuditTask
+  User "1" --> "0..1" MemberProfile : 拥有
+  User "1" --> "0..1" Coach : 扩展为
+  User "1" --> "*" CoachAuthorization : 授予
+  Coach "1" --> "*" CoachAuthorization : 接受
+  Template "1" --> "*" TemplateItem : 编排
+  Exercise "1" --> "*" TemplateItem : 被引用
+  User "1" --> "*" Plan : 持有
+  Plan "1" --> "*" PlanDay : 展开
+  PlanDay "1" --> "0..1" WorkoutSession : 产生
+  WorkoutSession "1" --> "*" SetRecord : 记录
+  Exercise "1" --> "*" SetRecord : 对应
+  User "1" --> "*" DailyStat : 汇总
+  Template "0..1" --> "0..1" AuditTask : 审核
+  Coach "0..1" --> "0..1" AuditTask : 资质审核

@@ -8,11 +8,12 @@
 用法：
     python md2docx.py <input.md> [正文字号=10.5] [行距=1.2]
 
-覆盖的语法：标题、段落、列表、管道表格、围栏代码块、引用块、front-matter。
+覆盖的语法：标题、段落、列表、管道表格、围栏代码块、引用块、front-matter、图片（![alt](相对路径)）。
 行内 **粗体** / `代码` / [链接](url) 会被压平（Word 里保持可读即可，不做精确还原）。
 
 依赖：python-docx（`pip install python-docx`）。
 """
+import os
 import re
 import sys
 
@@ -135,6 +136,29 @@ def add_table(doc, rows):
     doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
 
+
+def add_image(doc, base_dir, rel):
+    """插入居中图片；限制宽高，避免长图溢出页面。图片缺失时退化成文字，不中断排版。"""
+    path = os.path.normpath(os.path.join(base_dir, rel))
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(6)
+    if not os.path.exists(path):
+        add_inline(p, f"[图片缺失: {rel}]", BODY_PT - 1)
+        return
+    width, height = Cm(15.5), None
+    try:
+        from PIL import Image
+        w, h = Image.open(path).size
+        max_w, max_h = Cm(15.5), Cm(21.0)
+        scale = min(max_w / w, max_h / h)
+        width = int(w * scale)
+    except Exception:
+        pass
+    p.add_run().add_picture(path, width=width)
+
+
 def main(src, dst):
     text = open(src, encoding="utf-8").read().replace("\r\n", "\n")
     # Word 不接受控制字符，先清掉（\b、\v 这类会直接破坏 XML）
@@ -193,6 +217,11 @@ def main(src, dst):
                 i += 1
             if rows:
                 add_table(doc, rows)
+            continue
+        mi = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", s)
+        if mi:
+            add_image(doc, os.path.dirname(os.path.abspath(src)), mi.group(2))
+            i += 1
             continue
         m = re.match(r"^(#{1,6})\s+(.*)$", s)
         if m:

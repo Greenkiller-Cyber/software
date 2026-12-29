@@ -1,0 +1,31 @@
+graph TD
+  COMMON[common 公共层]
+  ACCOUNT[account 账号与档案]
+  EXERCISE[exercise 动作库与模板]
+  PLAN[plan 训练计划]
+  EXEC[execution 训练执行与打卡]
+  STATS[stats 数据统计]
+  COACH[coach 教练服务]
+  NOTIFY[notify 通知与运营]
+  ACCOUNT --> COMMON
+  EXERCISE --> COMMON
+  EXERCISE --> ACCOUNT
+  PLAN --> COMMON
+  PLAN --> EXERCISE
+  PLAN --> ACCOUNT
+  EXEC --> COMMON
+  EXEC --> PLAN
+  EXEC --> EXERCISE
+  STATS --> COMMON
+  STATS --> EXEC
+  COACH --> COMMON
+  COACH --> ACCOUNT
+  COACH --> PLAN
+  NOTIFY --> COMMON
+  ADMIN[admin 平台管理]
+  ADMIN --> COMMON
+  ADMIN --> EXERCISE
+  ADMIN -.事件.-> NOTIFY
+  COACH -.事件.-> NOTIFY
+  STATS -.事件.-> NOTIFY
+  EXEC -.事件.-> STATS

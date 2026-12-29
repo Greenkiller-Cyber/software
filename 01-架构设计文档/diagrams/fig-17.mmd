@@ -1,0 +1,8 @@
+flowchart TD
+  C1[cron 每日 19:00] --> Q1[查：有 ACTIVE 计划 且 今日无已完成会话 的会员]
+  Q1 --> L1{当天已有 REMINDER 通知?}
+  L1 -->|是| SK1[跳过]
+  L1 -->|否| W1[写 t_notification，单人 try/catch]
+  C2[cron 每周一 02:00] --> Q2[查：上周有训练记录的会员]
+  Q2 --> G2[生成周报快照]
+  G2 --> U2[(t_weekly_report upsert by member+week)]

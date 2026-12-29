@@ -1,0 +1,16 @@
+sequenceDiagram
+  participant A as 管理员A
+  participant B as 管理员B
+  participant C as AdminController
+  participant S as AuditService
+  participant DB as t_audit_task / t_template
+  A->>C: POST /audits/7/decision {pass:true}
+  B->>C: POST /audits/7/decision {pass:false}
+  C->>S: decide(7, true, null, operator=1)
+  C->>S: decide(7, false, "动作安排不合理", operator=2)
+  S->>DB: UPDATE ... SET status='PASSED' WHERE id=7 AND status='PENDING'
+  DB-->>S: 1 行（A 抢到）
+  S-->>A: 200，模板 PUBLISHED
+  S->>DB: UPDATE ... WHERE id=7 AND status='PENDING'
+  DB-->>S: 0 行
+  S-->>B: 409 该工单已处理，不能重复操作
