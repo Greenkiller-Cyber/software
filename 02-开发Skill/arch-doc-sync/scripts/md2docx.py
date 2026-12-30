@@ -199,6 +199,9 @@ def main(src, dst):
         if not s:
             i += 1
             continue
+        if re.fullmatch(r"-{3,}|\*{3,}|_{3,}", s):
+            i += 1
+            continue
         if s.startswith("```"):
             i += 1
             block = []

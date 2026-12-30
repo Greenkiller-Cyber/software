@@ -36,12 +36,13 @@
 │       │       ├── V9__backfill_plan_day_done.sql # 回填已完成训练日的状态
 │       │       ├── V10__session_note.sql # 训练笔记与照片（FR-16）
 │       │       ├── V11__coach_request.sql # 带训/答疑申请（FR-20）
-│       │       └── V12__seed_coach_request_note.sql # 申请与笔记的演示数据
-├── frontend/                      # Vue 3 + Vite：11 个页面（会员 / 教练 / 管理员）
+│       │       ├── V12__seed_coach_request_note.sql # 申请与笔记的演示数据
+│       │       └── V13__template_description.sql # 模板描述字段
+├── frontend/                      # Vue 3 + Vite：12 个页面（会员 / 教练 / 管理员）
 │   ├── src/api/                   # axios 封装与接口函数
 │   ├── src/stores/                # Pinia（认证状态）
 │   ├── src/router/                # 路由与登录守卫
-│   ├── src/views/                 # 11 个页面（登录/概览/计划/打卡/动作库/消息/学员/周报/我的教练/我的模板/后台）
+│   ├── src/views/                 # 12 个页面（登录/概览/计划/打卡/动作库/消息/我的学员/周报/徽章/我的教练/我的模板/后台）
 │   └── src/components/            # ECharts 封装
 ├── deploy/                        # 云服务器部署：nginx.conf、systemd 单元、deploy.sh、push.ps1、env.example
 ├── build-release.ps1              # 一条命令打发布包（jar + dist + db + deploy）
@@ -102,13 +103,13 @@ mysql -u root -p fitmate < backend/src/main/resources/db/V12__seed_coach_request
 
 # 4. 启动后端
 cd backend
-mvn spring-boot:run
-# 或：mvn package && java -jar target/fitmate-backend-0.1.0-SNAPSHOT.jar
+mvn spring-boot:run -Dspring-boot.run.arguments=--server.port=9080
+# 或：mvn package && java -jar target/fitmate-backend-0.1.0-SNAPSHOT.jar --server.port=9080
 
 # 5. 启动前端（另开一个终端）
 cd frontend
 npm install          # 首次
-npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080 见下方端口坑）
+npm run dev          # http://localhost:5173，/api 代理到 9080（vite.config.ts 默认；可覆盖）
 ```
 
 > 环境变量（`application.yml` 中已给出默认值，可用同名环境变量覆盖）：
@@ -116,9 +117,11 @@ npm run dev          # http://localhost:5173，/api 代理到 8080（本机 9080
 
 > **端口坑（实测）**：Windows 保留端口段 **8047–8146** 被系统占用，`8080` 起不来时会报
 > `Permission denied` 而不是"端口被占用"。本项目在本机一律用 **9080**：
-> `java -jar target/fitmate-backend-0.1.0-SNAPSHOT.jar --server.port=9080`，
-> 前端相应设置 `VITE_PROXY_TARGET=http://127.0.0.1:9080`（默认值是 8080，见 `vite.config.ts`）。
+> 后端启动加 `--server.port=9080`，前端 `vite.config.ts` 的 `/api` 代理默认已指向
+> `http://127.0.0.1:9080`（其他端口仍可用 `VITE_PROXY_TARGET` 覆盖）。
 > 另外前端 dev server 绑定的是 IPv6 回环，**用 `http://localhost:5173` 打开**，不要用 `127.0.0.1`。
+> 若 5173 本机也落在 Windows 保留端口段（报 `EACCES: permission denied`），临时换端口：
+> `npm run dev -- --port 5288`（后端 9080 不变）。
 
 ### 3 验证
 
@@ -384,7 +387,7 @@ python scripts/smoke-test.py --base http://主机:9080
 
 ```bash
 npm install     # 首次，约 100 个包（源已配 npmmirror）
-npm run dev     # 开发，http://localhost:5173，/api 代理到 127.0.0.1:8080
+npm run dev     # 开发，http://localhost:5173，/api 代理到 127.0.0.1:9080
 npm run build   # 类型检查 + 生产构建，产物在 dist/（约 1.6MB）
 npm run preview # 预览 dist
 ```
